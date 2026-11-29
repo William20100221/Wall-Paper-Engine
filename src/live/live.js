@@ -8,6 +8,9 @@
  *   { type: 'load', item, options }  show a wallpaper
  *   { type: 'options', options }     change volume / speed / fit / motion
  *   { type: 'pause' } / { type: 'play' }
+ *   { type: 'pointer', x, y }        mouse position (0..1) for parallax
+ * Problems (a video that can't be decoded, a missing file) are sent back with
+ * liveHost.report() so the app can explain them instead of showing black.
  */
 (function () {
   'use strict';
@@ -17,11 +20,24 @@
   let options = {};
   let paused = false;
   let sceneRunner = null;
+  let layer = null; // wrapper that moves with the mouse
+
+  const VIDEO_ERRORS = {
+    1: 'Playback was stopped.',
+    2: 'The video file could not be read. Is it on a drive that was unplugged?',
+    3: 'The video is damaged or uses a codec this PC can\'t decode.',
+    4: 'This video format can\'t be played. HEVC (H.265) videos and some MKV files often fail. Convert it to MP4 (H.264) or WebM, for example with the free HandBrake app.',
+  };
+
+  function report(message) {
+    try { window.liveHost.report('error', message); } catch { /* not in the app */ }
+  }
 
   function clear() {
     if (sceneRunner) { sceneRunner.stop(); sceneRunner = null; }
     stage.innerHTML = '';
     stage.classList.remove('paused');
+    layer = null;
   }
 
   function load(newItem, newOptions) {
@@ -29,37 +45,44 @@
     item = newItem;
     options = newOptions || {};
     stage.dataset.fit = options.fit || 'cover';
+    layer = document.createElement('div');
+    layer.className = 'layer';
+    stage.appendChild(layer);
 
     if (item.kind === 'video') {
       const v = document.createElement('video');
-      v.src = item.url;
       v.loop = true;
       v.muted = options.muted !== false;
       v.autoplay = true;
       v.playsInline = true;
       v.disablePictureInPicture = true;
       v.volume = clampVolume(options.volume);
+      v.addEventListener('error', () => report(VIDEO_ERRORS[v.error && v.error.code] || 'The video could not be played.'));
+      v.src = item.url;
       v.playbackRate = options.speed || 1;
-      stage.appendChild(v);
-      v.play().catch(() => { /* autoplay is allowed in Electron; ignore rare failures */ });
+      layer.appendChild(v);
+      v.play().catch(() => { /* autoplay is allowed in Electron; errors arrive via the error event */ });
     } else if (item.kind === 'gif' || item.kind === 'image') {
       const img = document.createElement('img');
-      img.src = item.url;
       img.alt = '';
+      img.addEventListener('error', () => report('The picture could not be opened. It may have been moved or damaged.'));
+      img.src = item.url;
       // Slow motion effects only make sense for still pictures.
       if (item.kind === 'image' && options.motion && options.motion !== 'none') img.className = `motion-${options.motion}`;
-      stage.appendChild(img);
+      layer.appendChild(img);
     } else if (item.kind === 'scene') {
       const canvas = document.createElement('canvas');
-      stage.appendChild(canvas);
+      layer.appendChild(canvas);
       sceneRunner = window.DriftwallScenes.runScene(canvas, item.scene, { fps: options.fps });
     } else if (item.kind === 'web') {
-      // Web wallpapers run sandboxed: scripts yes, but no access to Driftwall or your files.
+      // Web wallpapers run sandboxed: scripts yes, but no access to Driftwall or
+      // your files. Internet access is blocked by the app unless you allow it.
       const frame = document.createElement('iframe');
       frame.sandbox = 'allow-scripts';
       frame.src = item.url;
-      stage.appendChild(frame);
+      layer.appendChild(frame);
     }
+    applyMouseEffects();
     setPaused(paused);
   }
 
@@ -72,9 +95,29 @@
       v.volume = clampVolume(options.volume);
       v.playbackRate = options.speed || 1;
     }
-    const img = stage.querySelector('img:not(.freeze)');
+    const img = stage.querySelector('img');
     if (img && item && item.kind === 'image') img.className = options.motion && options.motion !== 'none' ? `motion-${options.motion}` : '';
     if (sceneRunner) sceneRunner.setFps(options.fps);
+    applyMouseEffects();
+  }
+
+  /** Web pages handle the mouse themselves, so parallax is for everything else. */
+  function applyMouseEffects() {
+    const on = Boolean(options.mouseEffects) && item && item.kind !== 'web';
+    stage.classList.toggle('parallax', on);
+    if (!on) {
+      stage.style.removeProperty('--px');
+      stage.style.removeProperty('--py');
+      if (sceneRunner) sceneRunner.setPointer(null);
+    }
+  }
+
+  function pointer(x, y) {
+    if (!options.mouseEffects || !item || item.kind === 'web') return;
+    // -0.5..0.5 from the centre; CSS turns this into a small shift.
+    stage.style.setProperty('--px', (Math.max(0, Math.min(1, x)) - 0.5).toFixed(3));
+    stage.style.setProperty('--py', (Math.max(0, Math.min(1, y)) - 0.5).toFixed(3));
+    if (sceneRunner) sceneRunner.setPointer(Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y)));
   }
 
   /** Pausing saves CPU/GPU and battery while you're gaming or on battery. */
@@ -85,7 +128,7 @@
     if (v) { if (paused) v.pause(); else v.play().catch(() => {}); }
     if (sceneRunner) sceneRunner.setPaused(paused);
     // GIFs can't be paused directly, so we cover them with a still snapshot.
-    if (item && item.kind === 'gif') {
+    if (item && item.kind === 'gif' && layer) {
       const old = stage.querySelector('.freeze');
       if (old) old.remove();
       const img = stage.querySelector('img');
@@ -97,7 +140,7 @@
         c.getContext('2d').drawImage(img, 0, 0);
         c.style.objectFit = getComputedStyle(img).objectFit;
         img.style.visibility = 'hidden';
-        stage.appendChild(c);
+        layer.appendChild(c);
       } else if (img) {
         img.style.visibility = '';
       }
@@ -114,5 +157,6 @@
     else if (cmd.type === 'options') applyOptions(cmd.options);
     else if (cmd.type === 'pause') setPaused(true);
     else if (cmd.type === 'play') setPaused(false);
+    else if (cmd.type === 'pointer') pointer(cmd.x, cmd.y);
   });
 })();

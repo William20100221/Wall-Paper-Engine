@@ -14,17 +14,52 @@
   const cursorItems = () => DW.state.library.items.filter((i) => i.kind === 'cursor');
   const roleInfo = (id) => DW.state.cursorRoles.find((r) => r.id === id) || { id, label: id, hotspot: 'top-left' };
 
+  const isAni = (item) => Boolean(item && item.file && item.file.toLowerCase().endsWith('.ani'));
+
   function tile(item, big) {
-    return h('div', { class: `cursor-tile ${big ? 'big' : ''}`, title: item ? item.name : 'Windows default' },
-      item ? h('img', {
-        src: item.url, alt: '', draggable: false,
-        onerror: (e) => { e.target.replaceWith(h('span', { class: 'none' }, item.file.toLowerCase().endsWith('.ani') ? 'Animated' : '?')); },
-      }) : h('span', { class: 'none' }, 'Default'));
+    if (!item) return h('div', { class: `cursor-tile ${big ? 'big' : ''}`, title: 'Windows default' }, h('span', { class: 'none' }, 'Default'));
+    // Browsers can't draw .ani files, so animated cursors show their frames
+    // (extracted by the app as small .cur files) one after another.
+    const img = h('img', {
+      src: item.previewUrl || item.url, alt: '', draggable: false,
+      onerror: (e) => { e.target.replaceWith(h('span', { class: 'none' }, isAni(item) ? 'Animated' : '?')); },
+    });
+    if (item.animated && item.frameUrls && item.frameUrls.length > 1) animate(img, item);
+    return h('div', { class: `cursor-tile ${big ? 'big' : ''}`, title: item.name }, img,
+      isAni(item) ? h('span', { class: 'ani-badge', title: 'Animated cursor' }, DW.icon('play')) : null);
   }
+
+  // One shared timer plays every animated cursor tile on the page.
+  const playing = new Set();
+  let ticker = null;
+  function animate(img, item) {
+    img._ani = { item, frame: 0, next: performance.now() + (item.frameDelays[0] || 100), born: performance.now() };
+    playing.add(img);
+    if (!ticker) ticker = setInterval(tick, 30);
+  }
+  function tick() {
+    const now = performance.now();
+    for (const img of playing) {
+      const a = img._ani;
+      if (!img.isConnected) {
+        // Gone from the page (or never shown within 5 s): stop animating it.
+        if (a.shown || now - a.born > 5000) playing.delete(img);
+        continue;
+      }
+      a.shown = true;
+      if (now < a.next) continue;
+      a.frame = (a.frame + 1) % a.item.frameUrls.length;
+      img.src = a.item.frameUrls[a.frame];
+      a.next = now + (a.item.frameDelays[a.frame] || 100);
+    }
+    if (!playing.size) { clearInterval(ticker); ticker = null; }
+  }
+  DW.cursorTile = tile;
 
   /** CSS `cursor` value so you can try a cursor right inside the app. */
   function cssCursor(item, fallback) {
-    if (!item || item.file.toLowerCase().endsWith('.ani')) return fallback; // browsers can't show .ani
+    if (!item) return fallback;
+    if (isAni(item)) return item.previewUrl ? `url("${item.previewUrl}"), ${fallback}` : fallback; // first frame
     return `url("${item.url}"), ${fallback}`;
   }
 
@@ -97,14 +132,26 @@
    */
   function openMaker(opts = {}) {
     const T = DW.cursorTools;
-    const st = { src: opts.src || null, role: opts.role || 'Arrow', removeBg: true, tolerance: 40, canvas: null, hotspot: { x: 0, y: 0 }, name: opts.name || '' };
+    const st = {
+      src: opts.src || null, role: opts.role || 'Arrow', removeBg: true, tolerance: 40, canvas: null, hotspot: { x: 0, y: 0 }, name: opts.name || '',
+      rawFrames: null, // decoded GIF frames, if the picture is animated
+      frames: null, // prepared frames
+    };
     const previewHost = h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '20px' } });
     const fileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/bmp', style: { display: 'none' },
       onchange: (e) => { const f = e.target.files[0]; if (f) readFile(f); } });
 
     function readFile(f) {
       const r = new FileReader();
-      r.onload = () => { st.src = r.result; if (!st.name) st.name = f.name.replace(/\.[^.]+$/, ''); nameInput.value = st.name; rebuild(true); };
+      r.onload = async () => {
+        st.src = r.result;
+        if (!st.name) st.name = f.name.replace(/\.[^.]+$/, '');
+        nameInput.value = st.name;
+        // An animated GIF becomes an animated (.ani) cursor.
+        st.rawFrames = null;
+        try { st.rawFrames = await T.decodeGifFrames(st.src); } catch { st.rawFrames = null; }
+        rebuild(true);
+      };
       r.readAsDataURL(f);
     }
 
@@ -118,8 +165,15 @@
         }, DW.icon('upload'), h('b', null, 'Choose a picture'), h('span', { class: 'subtle' }, 'PNG with a transparent background works best')));
         return;
       }
+      const anchor = T.anchorFor(roleInfo(st.role).hotspot);
       try {
-        st.canvas = await T.prepare(st.src, { removeBg: st.removeBg, tolerance: st.tolerance });
+        if (st.rawFrames) {
+          st.frames = T.prepareFrames(st.rawFrames, { removeBg: st.removeBg, tolerance: st.tolerance, anchor });
+          st.canvas = st.frames[0].canvas;
+        } else {
+          st.frames = null;
+          st.canvas = await T.prepare(st.src, { removeBg: st.removeBg, tolerance: st.tolerance, anchor });
+        }
       } catch (err) {
         DW.toast(err.message, 'error');
         return;
@@ -130,6 +184,7 @@
 
     function drawPreview() {
       const big = T.resizeTo(st.canvas, 240);
+      if (st.frames) playFrames(big, st.frames);
       const dot = h('div', { class: 'hotspot-dot', style: { left: `${st.hotspot.x * 100}%`, top: `${st.hotspot.y * 100}%` } });
       const box = h('div', {
         class: 'hotspot-canvas cursor-tile', title: 'Click to set the exact point that clicks',
@@ -145,18 +200,34 @@
       }));
       previewHost.replaceChildren(box, h('div', { class: 'stack', style: { flex: 1 } },
         h('div', null, h('h3', null, 'Click point'), h('p', { class: 'subtle' }, 'The red dot is the exact pixel that clicks. Click the picture to move it.')),
+        st.frames ? h('span', { class: 'badge', style: { justifySelf: 'start' } }, DW.icon('play'), `Animated: ${st.frames.length} frames, saved as .ani`) : null,
         sizes,
         h('button', { class: 'btn sm ghost', style: { justifySelf: 'start' }, onclick: () => fileInput.click() }, DW.icon('image'), 'Use another picture')));
+    }
+
+    /** Plays the prepared animation frames in the big preview. */
+    function playFrames(canvas, frames) {
+      const small = frames.map((f) => T.resizeTo(f.canvas, canvas.width));
+      let i = 0;
+      const ctx = canvas.getContext('2d');
+      const step = () => {
+        if (!canvas.isConnected && i > 0) return; // preview closed or redrawn
+        i += 1;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(small[i % small.length], 0, 0);
+        setTimeout(step, frames[i % frames.length].delayMs);
+      };
+      setTimeout(step, frames[0].delayMs);
     }
 
     const nameInput = h('input', { class: 'input', value: st.name, placeholder: 'My cursor', oninput: (e) => { st.name = e.target.value; } });
 
     async function save(useNow, button) {
       if (!st.canvas) { DW.toast('Choose a picture first.', 'error'); return; }
-      const images = T.toCursorImages(st.canvas);
-      const item = await DW.run(() => DW.api.cursors.createFromPixels({
-        name: st.name || `${roleInfo(st.role).label} cursor`, role: st.role, images, hotspot: st.hotspot, prompt: opts.prompt,
-      }), { button });
+      const payload = { name: st.name || `${roleInfo(st.role).label} cursor`, role: st.role, hotspot: st.hotspot, prompt: opts.prompt };
+      if (st.frames) payload.frames = st.frames.map((f) => ({ images: T.toCursorImages(f.canvas), delayMs: f.delayMs }));
+      else payload.images = T.toCursorImages(st.canvas);
+      const item = await DW.run(() => DW.api.cursors.createFromPixels(payload), { button });
       if (!item) return;
       if (useNow || opts.setId) await putInSet(item, st.role, opts.setId, useNow);
       else DW.toast('Cursor saved to your library', 'success');
@@ -166,12 +237,12 @@
 
     const m = DW.modal({
       title: 'Make a cursor',
-      description: 'Turn any picture into a crisp Windows cursor in every size.',
+      description: 'Turn any picture into a crisp Windows cursor in every size. Animated GIFs become animated cursors.',
       body: h('div', { class: 'stack' }, fileInput,
         h('div', { class: 'grid-2' },
           h('div', { class: 'field' }, h('label', null, 'Name'), nameInput),
           h('div', { class: 'field' }, h('label', null, 'Use it for'),
-            DW.select(DW.state.cursorRoles.map((r) => ({ value: r.id, label: r.label })), st.role, (v) => { st.role = v; if (st.canvas) { st.hotspot = T.defaultHotspot(st.canvas, roleInfo(v).hotspot); drawPreview(); } }))),
+            DW.select(DW.state.cursorRoles.map((r) => ({ value: r.id, label: r.label })), st.role, (v) => { st.role = v; if (st.src) rebuild(true); }))),
         h('div', { class: 'row wrap' },
           DW.toggle(st.removeBg, (v) => { st.removeBg = v; rebuild(false); }, 'Remove background'), h('span', null, 'Remove plain background'),
           h('div', { class: 'spacer' }),

@@ -10,7 +10,7 @@
   const DW = window.DW;
   const { h } = DW;
 
-  const ui = { filter: 'all', query: '' };
+  const ui = { filter: 'all', query: '', target: 'all' }; // target: 'all' or a monitor id
 
   const FILTERS = [
     { value: 'all', label: 'All' },
@@ -30,10 +30,33 @@
     return true;
   }
 
+  /** Is this item showing on at least one monitor? */
   function isOnDesktop(item, state) {
+    if (state.displays && state.displays.length) return state.displays.some((d) => d.itemId === item.id);
     if (state.live.running) return state.live.item && state.live.item.id === item.id;
     return state.settings.static.currentItemId === item.id;
   }
+
+  /**
+   * A little map of your monitors, laid out like Windows' Display settings.
+   * With `onpick`, monitors can be clicked to choose one.
+   */
+  function monitorMap(state, { selected, onpick } = {}) {
+    const list = state.displays || [];
+    return h('div', { class: 'monitor-map', role: onpick ? 'group' : null, 'aria-label': 'Monitors' }, list.map((d) => {
+      const [w, hh] = d.resolution.split(' x ').map(Number);
+      const item = d.itemId ? DW.item(d.itemId) : null;
+      return h(onpick ? 'button' : 'div', {
+        class: `monitor-box ${selected === d.id ? 'selected' : ''}`,
+        style: { aspectRatio: `${w || 16} / ${hh || 9}` },
+        title: `${d.label} (${d.resolution})${item ? `: ${item.name}` : ''}`,
+        onclick: onpick ? () => onpick(d.id) : null,
+      }, item ? DW.media(item, {}) : null,
+      h('span', { class: 'monitor-num' }, String(d.number)),
+      d.primary ? h('span', { class: 'monitor-main' }, 'Main') : null);
+    }));
+  }
+  DW.monitorMap = monitorMap;
 
   /** A wallpaper tile, used here and on the home page. */
   function mediaCard(item, state) {
@@ -67,8 +90,11 @@
   DW.mediaCard = mediaCard;
 
   function apply(item, opts, button) {
-    const label = DW.isLive(item) || opts.asLive ? 'Live wallpaper is on' : 'Wallpaper changed';
-    return DW.run(() => DW.api.wallpaper.apply(item.id, opts), { button, success: label });
+    const multi = (DW.state.displays || []).length > 1;
+    const display = opts.display !== undefined ? opts.display : multi && ui.target !== 'all' ? ui.target : null;
+    const where = display ? ` on monitor ${(DW.state.displays.find((d) => d.id === display) || {}).number || ''}` : '';
+    const label = (DW.isLive(item) || opts.asLive ? 'Live wallpaper is on' : 'Wallpaper changed') + where;
+    return DW.run(() => DW.api.wallpaper.apply(item.id, { ...opts, display }), { button, success: label });
   }
 
   // ---- Details panel ------------------------------------------------------------------
@@ -86,6 +112,14 @@
     });
 
     const options = [];
+    const displays = state.displays || [];
+    if (displays.length > 1) {
+      if (ui.target !== 'all' && !displays.some((d) => d.id === ui.target)) ui.target = 'all';
+      options.push(h('div', { class: 'field' }, h('label', null, 'Show on'),
+        DW.segmented([{ value: 'all', label: 'All monitors' }, ...displays.map((d) => ({ value: d.id, label: `Monitor ${d.number}${d.primary ? ' (main)' : ''}` }))],
+          ui.target, (v) => { ui.target = v; openDetails(id); }),
+        monitorMap(state, { selected: ui.target === 'all' ? null : ui.target, onpick: (v) => { ui.target = v; openDetails(id); } })));
+    }
     if (item.kind === 'image') {
       options.push(h('div', { class: 'field' }, h('label', null, 'Picture fit'),
         DW.select(state.fitModes.map((f) => ({ value: f, label: fitLabel(f) })), state.settings.static.fit,
@@ -121,6 +155,10 @@
           class: 'btn lg', title: 'Play this picture as a live wallpaper with gentle motion',
           onclick: (e) => apply(item, { asLive: true }, e.currentTarget),
         }, DW.icon('film'), 'Live') : null),
+      item.kind === 'image' ? h('button', {
+        class: 'btn', title: 'Show this picture when your PC is locked',
+        onclick: (e) => DW.run(() => DW.api.wallpaper.setLockScreen(item.id), { button: e.currentTarget, success: 'Lock screen picture changed' }),
+      }, DW.icon('monitor'), 'Use on lock screen') : null,
       h('div', { class: 'field' }, h('label', null, 'Name'), nameInput),
       ...options,
       h('div', { class: 'card' }, h('div', { class: 'list' },
@@ -142,7 +180,10 @@
         item.addedAt ? [h('dt', null, 'Added'), h('dd', null, new Date(item.addedAt).toLocaleDateString())] : null,
         h('dt', null, 'Source'), h('dd', null, { builtin: 'Comes with Driftwall', ai: 'Made with AI', import: 'Added by you' }[item.source] || item.source)),
       item.prompt ? h('div', { class: 'field' }, h('label', null, 'AI prompt'), h('div', { class: 'prompt-box' }, item.prompt)) : null,
-      item.kind === 'web' ? h('p', { class: 'subtle' }, 'Web wallpapers run in a sandbox: they can animate but cannot read your files.') : null,
+      item.kind === 'web' ? h('p', { class: 'subtle' }, state.settings.live.allowWebInternet
+        ? 'Web wallpapers run in a sandbox: they can animate but cannot read your files. Internet access is allowed in Settings.'
+        : 'Web wallpapers run in a sandbox: they can animate but cannot read your files or use the internet (you can allow that in Settings).') : null,
+      item.kind === 'video' ? h('p', { class: 'subtle' }, 'Tip: MP4 (H.264) and WebM play everywhere. HEVC (H.265) videos only play if your PC can decode them.') : null,
       item.kind !== 'scene' ? h('button', {
         class: 'btn danger', onclick: async () => {
           const ok = await DW.confirm({ title: 'Delete this wallpaper?', message: `"${item.name}" will be removed from your library.`, confirmLabel: 'Delete', danger: true });

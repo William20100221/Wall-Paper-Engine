@@ -8,7 +8,9 @@
  *   1. Pick a provider (and paste your key once; it's stored encrypted).
  *   2. Pick a ready-made style template and say what you want.
  *   3. Optionally add a reference picture.
- *   4. Generate, then save it, set it as the wallpaper, or turn it into a cursor.
+ *   4. Generate, then save it, set it as the wallpaper, or turn it into a cursor
+ *      (or a whole matching cursor set).
+ * Recent prompts are kept (last 20) so you can reuse them with one click.
  */
 (function () {
   'use strict';
@@ -104,6 +106,101 @@
       ui.results = ui.results.slice(0, 6);
     }
     DW.refresh();
+  }
+
+  /** Puts a remembered prompt back into the form. */
+  function reuse(entry, state) {
+    ui.kind = entry.kind;
+    const list = state.templates[entry.kind];
+    if (list.some((t) => t.id === entry.templateId)) ui.templateId[entry.kind] = entry.templateId;
+    ui.subject[entry.kind] = entry.subject || '';
+    ui.promptOverride = entry.prompt || null;
+    DW.refresh();
+  }
+
+  function historySection(state) {
+    const all = (state.settings.ai.history || []).filter((x) => x.kind === ui.kind);
+    if (!all.length) return null;
+    const label = (x) => {
+      const t = state.templates[x.kind].find((tt) => tt.id === x.templateId);
+      const text = x.subject || (x.prompt ? x.prompt.slice(0, 40) : t ? t.defaultSubject : 'Prompt');
+      return t ? `${t.name}: ${text}` : text;
+    };
+    return h('div', { class: 'card card-pad' },
+      h('div', { class: 'row' }, h('h3', null, 'Recent prompts'), h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm ghost', onclick: () => DW.run(() => DW.api.ai.clearHistory(), { success: 'Prompt history cleared' }) }, 'Clear')),
+      h('div', { class: 'chips', style: { marginTop: '10px' } }, all.slice(0, 12).map((x) => h('button', {
+        class: 'chip history-chip', title: x.prompt || label(x), onclick: () => reuse(x, state),
+      }, DW.icon('clock'), h('span', null, label(x))))));
+  }
+
+  // ---- Matching cursor set ---------------------------------------------------------
+  const SET_ROLES = ['Hand', 'IBeam', 'Wait'];
+
+  /** Turns an AI picture into cursor pixels for one role and saves it. */
+  async function cursorFromResult(dataUrl, role, name, prompt) {
+    const T = DW.cursorTools;
+    const info = DW.state.cursorRoles.find((r) => r.id === role) || { hotspot: 'top-left' };
+    const canvas = await T.prepare(dataUrl, { removeBg: true, tolerance: 40, anchor: T.anchorFor(info.hotspot) });
+    return DW.api.cursors.createFromPixels({
+      name, role, images: T.toCursorImages(canvas), hotspot: T.defaultHotspot(canvas, info.hotspot), prompt,
+    });
+  }
+
+  /**
+   * Uses the current cursor as a style reference and asks the AI for the
+   * other everyday pointers, then saves all of them as one cursor set.
+   */
+  function makeMatchingSet(r, state) {
+    const base = nameFor(state);
+    const rows = ['Arrow', ...SET_ROLES].map((role) => {
+      const info = state.cursorRoles.find((x) => x.id === role);
+      const status = h('span', { class: 'subtle' }, role === 'Arrow' ? 'Using your result' : 'Waiting');
+      const slot = h('div', { class: 'cursor-tile' }, h('span', { class: 'none' }, '...'));
+      return { role, status, slot, el: h('div', { class: 'role-row' }, slot, h('div', { class: 'grow' }, h('div', { class: 'title' }, info ? info.label : role), status)) };
+    });
+    let cancelled = false;
+    let savedSet = null;
+    const applyBtn = h('button', { class: 'btn primary', disabled: true, onclick: (e) => savedSet && DW.run(() => DW.api.cursors.applySet(savedSet.id), { button: e.currentTarget, success: 'Cursors changed' }).then(() => m.close()) }, DW.icon('check'), 'Use this set');
+    const m = DW.modal({
+      title: 'Make a matching cursor set',
+      description: `Driftwall asks the AI for ${SET_ROLES.length} more pointers in the same style (link hand, text beam and busy). That is ${SET_ROLES.length} more images on your AI account.`,
+      body: h('div', { class: 'stack', style: { gap: '8px' } }, rows.map((x) => x.el)),
+      footer: (close) => [h('button', { class: 'btn ghost', onclick: () => { cancelled = true; close(); } }, 'Close'), applyBtn],
+    });
+
+    (async () => {
+      const roles = {};
+      const ref = { data: DW.cursorTools.dataUrlToBytes(r.dataUrl), mimeType: (/^data:([^;]+)/.exec(r.dataUrl) || [])[1] || 'image/png' };
+      for (const row of rows) {
+        if (cancelled) return;
+        try {
+          let dataUrl = r.dataUrl;
+          let prompt = r.prompt;
+          if (row.role !== 'Arrow') {
+            row.status.textContent = 'Creating...';
+            row.slot.replaceChildren(h('span', { class: 'spinner', style: { color: 'var(--accent)' } }));
+            const res = await DW.api.ai.generate({
+              kind: 'cursor', templateId: ui.templateId.cursor, paletteId: ui.paletteId, extra: ui.extra,
+              role: row.role, referenceMode: 'style', reference: ref, skipHistory: true,
+            });
+            dataUrl = res.dataUrl;
+            prompt = res.prompt;
+          }
+          const info = DW.state.cursorRoles.find((x) => x.id === row.role);
+          const item = await cursorFromResult(dataUrl, row.role, `${base} - ${info ? info.label : row.role}`, prompt);
+          roles[row.role] = item.id;
+          row.slot.replaceChildren(h('img', { src: item.url, alt: '' }));
+          row.status.textContent = 'Done';
+        } catch (err) {
+          row.status.textContent = `Skipped: ${err.message}`;
+          row.slot.replaceChildren(h('span', { class: 'none' }, '!'));
+        }
+      }
+      if (!Object.keys(roles).length) return;
+      savedSet = await DW.run(() => DW.api.cursors.saveSet({ name: `${base} (AI set)`, roles }), { success: 'Cursor set saved to your library' });
+      applyBtn.disabled = !savedSet;
+    })();
   }
 
   // ---- Sections -------------------------------------------------------------------
@@ -232,8 +329,9 @@
         ? h('div', { class: 'row' },
           h('button', { class: 'btn tonal', style: { flex: 1 }, onclick: (e) => DW.run(() => DW.api.ai.saveWallpaper({ id: r.id, name: nameFor(state), apply: true }), { button: e.currentTarget, success: 'Saved and set as your wallpaper' }) }, DW.icon('check'), 'Set as wallpaper'),
           h('button', { class: 'btn', onclick: (e) => DW.run(() => DW.api.ai.saveWallpaper({ id: r.id, name: nameFor(state), apply: false }), { button: e.currentTarget, success: 'Saved to your library' }) }, DW.icon('download'), 'Save'))
-        : h('div', { class: 'row' },
-          h('button', { class: 'btn tonal', style: { flex: 1 }, onclick: () => DW.openCursorMaker({ src: r.dataUrl, prompt: r.prompt, name: nameFor(state) }) }, DW.icon('wand'), 'Turn into cursor'));
+        : h('div', { class: 'stack', style: { gap: '8px' } },
+          h('button', { class: 'btn tonal', onclick: () => DW.openCursorMaker({ src: r.dataUrl, prompt: r.prompt, name: nameFor(state) }) }, DW.icon('wand'), 'Turn into cursor'),
+          h('button', { class: 'btn', title: 'Uses this cursor as a style reference for the link, text and busy pointers', onclick: () => makeMatchingSet(r, state) }, DW.icon('layers'), 'Make a matching set'));
     }
 
     return h('div', { class: 'stack', style: { position: 'sticky', top: '0' } },
@@ -264,7 +362,7 @@
         DW.segmented([{ value: 'wallpaper', label: 'Wallpaper', icon: 'image' }, { value: 'cursor', label: 'Cursor', icon: 'cursor' }],
           ui.kind, (v) => { ui.kind = v; ui.promptOverride = null; DW.refresh(); })),
       h('div', { class: 'split' },
-        h('div', { class: 'stack' }, providerSection(state), templateSection(state), referenceSection()),
+        h('div', { class: 'stack' }, providerSection(state), historySection(state), templateSection(state), referenceSection()),
         resultSection(state)));
   }
 

@@ -12,6 +12,7 @@
 const path = require('node:path');
 const win32 = require('./native/win32');
 const registry = require('./native/registry');
+const desktopWallpaper = require('./native/desktop-wallpaper');
 
 const DESKTOP_KEY = 'HKCU\\Control Panel\\Desktop';
 
@@ -26,7 +27,7 @@ const FIT_MODES = {
 };
 
 /** Image types Windows can use directly as a desktop background. */
-const STATIC_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.bmp', '.webp', '.jfif'];
+const STATIC_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.bmp', '.jfif'];
 
 function isStaticImage(file) {
   return STATIC_EXTENSIONS.includes(path.extname(file).toLowerCase());
@@ -65,6 +66,15 @@ function getCurrentWallpaper() {
  */
 function refreshDesktop() {
   if (!win32.available) return;
+  // With different pictures on different monitors, the classic call below
+  // would put one picture on all of them, so set each monitor again instead.
+  try {
+    const monitors = desktopWallpaper.listMonitors();
+    if (monitors.length > 1 && new Set(monitors.map((m) => m.wallpaper)).size > 1) {
+      desktopWallpaper.reapplyWallpapers(monitors);
+      return;
+    }
+  } catch { /* fall back to the classic call */ }
   const current = getCurrentWallpaper();
   const { SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE } = win32.C;
   win32.SystemParametersInfoStrW(SPI_SETDESKWALLPAPER, 0, current, SPIF_SENDCHANGE);

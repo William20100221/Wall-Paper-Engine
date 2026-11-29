@@ -5,43 +5,83 @@
  * live.js - runs live (moving) wallpapers.
  *
  * A live wallpaper is a frameless Electron window per monitor that plays a
- * video, a GIF, an image with a slow motion effect, or one of the built-in
- * animated scenes. Each window is moved behind the desktop icons with
- * desktop-host.js. This module also handles automatic pausing (fullscreen
- * apps, battery power, locked screen) and recovers when Explorer restarts.
+ * video, a GIF, an image with a slow motion effect, a web page or one of the
+ * built-in animated scenes. Each window is moved behind the desktop icons with
+ * desktop-host.js. Every monitor can show something different.
+ *
+ * This module also handles automatic pausing (full-screen or maximised apps,
+ * battery power, locked screen), the mouse parallax effect, error reports from
+ * the wallpaper page, and recovers when Explorer restarts.
  */
 'use strict';
 
 const path = require('node:path');
-const { BrowserWindow, screen, powerMonitor } = require('electron');
+const { BrowserWindow, screen, powerMonitor, ipcMain, session } = require('electron');
 const win32 = require('./native/win32');
 const desktopHost = require('./native/desktop-host');
 const wallpaper = require('./wallpaper');
 
 const WATCH_INTERVAL_MS = 2000;
+const POINTER_INTERVAL_MS = 33; // about 30 updates per second
+/** All live windows share one private, in-memory browser session. */
+const LIVE_PARTITION = 'driftwall-live';
 const IGNORED_FOREGROUND_CLASSES = new Set([
   'Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow',
 ]);
+
+/**
+ * Locks down the live wallpaper session: web wallpapers can't reach the
+ * internet (unless the user allows it) and can't ask for the camera,
+ * microphone, location or notifications.
+ *
+ * The app's own window gets the same internet rule, because its library
+ * shows small previews of web wallpapers. Driftwall's pages never need the
+ * internet themselves: AI requests are made by the main process.
+ */
+function setupLiveSession(getSettings) {
+  const filter = { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] };
+  const block = (_details, callback) => callback({ cancel: !getSettings().live.allowWebInternet });
+  const ses = session.fromPartition(LIVE_PARTITION);
+  ses.webRequest.onBeforeRequest(filter, block);
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+  session.defaultSession.webRequest.onBeforeRequest(filter, block);
+  return ses;
+}
+
+function sameBounds(a, b) {
+  return a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
 
 class LiveWallpaperManager {
   /**
    * @param {object} opts
    * @param {() => object} opts.getSettings returns the current settings object
+   * @param {() => {defaultItem: object|null, byDisplay: Map<number, object>}} opts.getPlan
+   *   which item each monitor should show live (monitors left out show a still picture)
    * @param {(state: object) => void} opts.onStateChange called whenever status changes
+   * @param {(msg: string) => void} [opts.log]
    */
-  constructor({ getSettings, onStateChange }) {
+  constructor({ getSettings, getPlan, onStateChange, log }) {
     this.getSettings = getSettings;
+    this.getPlan = getPlan;
     this.onStateChange = onStateChange || (() => {});
-    /** @type {Map<number, BrowserWindow>} display id -> window */
+    this.log = log || (() => {});
+    /** @type {Map<number, {win: BrowserWindow, item: object, bounds: object, lastPointer?: string}>} */
     this.windows = new Map();
-    this.item = null; // the library item currently shown
+    this.defaultItem = null;
     this.userPaused = false;
-    this.autoPauseReason = null; // 'fullscreen' | 'battery' | 'locked' | null
+    this.globalPauseReason = null; // 'battery' | 'locked' | null
+    this.coveredDisplayId = null; // monitor with a full-screen / maximised app on it
+    this.autoPauseReason = null; // what the UI shows
     this.hostMode = null;
     this.lastError = null;
     this.desktopSig = 0;
     this.timer = null;
+    this.pointerTimer = null;
     this.locked = false;
+    this.queue = Promise.resolve();
+    this.crashes = [];
 
     // Rebuild windows when monitors are plugged in/out or resized.
     // display-metrics-changed also fires for small things (like the taskbar
@@ -51,7 +91,7 @@ class LiveWallpaperManager {
     const rebuild = () => {
       clearTimeout(debounce);
       debounce = setTimeout(() => {
-        if (this.item && this.displayLayoutSignature() !== this.layoutSig) this.start(this.item).catch(() => {});
+        if (this.displayLayoutSignature() !== this.layoutSig) this.sync().catch((e) => this.log(`live rebuild: ${e.message}`));
       }, 800);
     };
     screen.on('display-added', rebuild);
@@ -61,13 +101,28 @@ class LiveWallpaperManager {
     powerMonitor.on('unlock-screen', () => { this.locked = false; this.evaluatePause(); });
     powerMonitor.on('on-battery', () => this.evaluatePause());
     powerMonitor.on('on-ac', () => this.evaluatePause());
+
+    // The wallpaper page reports problems (for example a video it can't play).
+    ipcMain.on('live:report', (event, report) => {
+      const entry = [...this.windows.values()].find((e) => !e.win.isDestroyed() && e.win.webContents === event.sender);
+      if (!entry || !report || report.type !== 'error') return;
+      const message = String(report.message || 'The live wallpaper could not be shown.').slice(0, 300);
+      this.lastError = `${entry.item.name}: ${message}`;
+      this.log(`live page error: ${this.lastError}`);
+      this.emit();
+    });
   }
 
   /** Public status shown in the UI. */
   get state() {
+    const screens = [...this.windows.entries()].map(([displayId, e]) => ({
+      displayId: String(displayId), itemId: e.item.id, name: e.item.name, paused: this.isPausedFor(displayId),
+    }));
+    const first = this.windows.values().next().value;
     return {
       running: this.windows.size > 0,
-      item: this.item,
+      item: this.defaultItem || (first ? first.item : null),
+      screens,
       paused: this.isPaused(),
       userPaused: this.userPaused,
       autoPauseReason: this.autoPauseReason,
@@ -77,31 +132,77 @@ class LiveWallpaperManager {
     };
   }
 
-  isPaused() {
-    return this.userPaused || Boolean(this.autoPauseReason);
+  isPausedFor(displayId) {
+    return this.userPaused || Boolean(this.globalPauseReason) || this.coveredDisplayId === displayId;
   }
 
-  /** Starts (or switches to) a live wallpaper on every monitor. */
-  async start(item) {
-    this.stopWindows();
-    this.item = item;
-    this.lastError = null;
-    try {
-      for (const display of screen.getAllDisplays()) {
-        await this.createWindowFor(display, item);
-      }
-      this.desktopSig = desktopHost.desktopSignature();
-      this.layoutSig = this.displayLayoutSignature();
-      this.startWatching();
-      this.evaluatePause();
-    } catch (err) {
-      this.lastError = err.message;
-      this.stopWindows();
-      this.item = null;
-      this.emit();
-      throw err;
+  /** True when every live window is paused. */
+  isPaused() {
+    if (!this.windows.size) return this.userPaused || Boolean(this.globalPauseReason);
+    return [...this.windows.keys()].every((id) => this.isPausedFor(id));
+  }
+
+  /**
+   * Makes the live windows match what each monitor should show. Calls are
+   * queued so plugging in a monitor while switching wallpapers can't clash.
+   * @param {{restart?: boolean, skipRefresh?: boolean}} [opts]
+   *   restart: re-create every window (after Explorer restarts, or on request)
+   */
+  sync(opts = {}) {
+    const run = this.queue.then(() => this.syncNow(opts));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async syncNow({ restart = false, skipRefresh = false } = {}) {
+    const { defaultItem, byDisplay } = this.getPlan();
+    this.defaultItem = defaultItem || null;
+    const hadWindows = this.windows.size > 0;
+    const wanted = new Map();
+    for (const display of screen.getAllDisplays()) {
+      const item = byDisplay.get(display.id);
+      if (item) wanted.set(display.id, { item, display });
     }
+
+    // Close windows that are no longer wanted or show something else.
+    let closedSome = false;
+    for (const [id, entry] of this.windows) {
+      const want = wanted.get(id);
+      if (restart || !want || entry.win.isDestroyed() || want.item.id !== entry.item.id || !sameBounds(want.display.bounds, entry.bounds)) {
+        if (!entry.win.isDestroyed()) entry.win.destroy();
+        this.windows.delete(id);
+        closedSome = true;
+      }
+    }
+
+    const errors = [];
+    for (const [id, want] of wanted) {
+      if (this.windows.has(id)) continue;
+      try {
+        await this.createWindowFor(want.display, want.item);
+      } catch (err) {
+        errors.push(err);
+        this.log(`live window for display ${id}: ${err.stack || err.message}`);
+      }
+    }
+
+    this.lastError = errors.length ? errors[0].message : null;
+    this.layoutSig = this.displayLayoutSignature();
+    if (this.windows.size) {
+      this.desktopSig = desktopHost.desktopSignature();
+      this.startWatching();
+    } else {
+      this.stopTimers();
+      this.autoPauseReason = null;
+    }
+    // Repaint the desktop where a live window closed, so no frozen frame stays.
+    if (closedSome && hadWindows && !skipRefresh) {
+      try { wallpaper.refreshDesktop(); } catch { /* ignore */ }
+    }
+    this.evaluatePause(true);
+    this.updatePointerTimer();
     this.emit();
+    if (errors.length && wanted.size && !this.windows.size) throw errors[0];
   }
 
   async createWindowFor(display, item) {
@@ -121,6 +222,7 @@ class LiveWallpaperManager {
       height: display.bounds.height,
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'live-preload.js'),
+        partition: LIVE_PARTITION,
         contextIsolation: true,
         sandbox: true,
         // Keep animating even though Chromium thinks the window is "hidden"
@@ -128,24 +230,68 @@ class LiveWallpaperManager {
         backgroundThrottling: false,
       },
     });
-    win.setMenu(null);
-    win.webContents.setAudioMuted(Boolean(settings.live.muted));
-    await win.loadFile(path.join(__dirname, '..', 'live', 'live.html'));
-    win.webContents.send('live:command', { type: 'load', item, options: this.playbackOptions() });
+    try {
+      win.setMenu(null);
+      win.webContents.setAudioMuted(Boolean(settings.live.muted));
+      // Web wallpapers can't open pop-ups or navigate the wallpaper window away.
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', (e) => e.preventDefault());
+      win.webContents.on('render-process-gone', (_e, details) => this.onCrash(display.id, details));
+      await win.loadFile(path.join(__dirname, '..', 'live', 'live.html'));
+      win.webContents.send('live:command', { type: 'load', item, options: this.playbackOptions() });
 
-    if (win32.available) {
-      // Show first so Chromium starts painting, then move it into the desktop.
-      win.showInactive();
-      const hwnd = win32.hwndFromBuffer(win.getNativeWindowHandle());
-      // Electron works in DIPs (scaled pixels); Windows wants physical pixels.
-      const physical = screen.dipToScreenRect(null, display.bounds);
-      this.hostMode = desktopHost.attachToDesktop(hwnd, physical);
-    } else {
-      // Not on Windows (e.g. development on Linux): just show a normal window.
-      win.showInactive();
-      this.hostMode = 'preview-window';
+      if (win32.available) {
+        // Show first so Chromium starts painting, then move it into the desktop.
+        win.showInactive();
+        const hwnd = win32.hwndFromBuffer(win.getNativeWindowHandle());
+        // Electron works in DIPs (scaled pixels); Windows wants physical pixels.
+        const physical = screen.dipToScreenRect(null, display.bounds);
+        this.hostMode = this.attach(hwnd, physical);
+      } else {
+        // Not on Windows (e.g. development on Linux): just show a normal window.
+        win.showInactive();
+        this.hostMode = 'preview-window';
+      }
+    } catch (err) {
+      if (!win.isDestroyed()) win.destroy();
+      throw err;
     }
-    this.windows.set(display.id, win);
+    this.windows.set(display.id, { win, item, bounds: { ...display.bounds } });
+    if (this.isPausedFor(display.id)) win.webContents.send('live:command', { type: 'pause' });
+  }
+
+  /**
+   * Puts a window behind the desktop icons. In "auto" mode, if the first
+   * method Windows offers fails, the other one is tried before giving up.
+   */
+  attach(hwnd, physical) {
+    const preferred = this.getSettings().live.hostMode || 'auto';
+    try {
+      return desktopHost.attachToDesktop(hwnd, physical, preferred);
+    } catch (err) {
+      if (preferred !== 'auto') throw err;
+      const other = /classic/.test(err.message) ? 'modern' : 'classic';
+      this.log(`attach failed (${err.message}); trying the ${other} method`);
+      return desktopHost.attachToDesktop(hwnd, physical, other);
+    }
+  }
+
+  /** A wallpaper page crashed: bring it back, unless it keeps crashing. */
+  onCrash(displayId, details) {
+    if (details && details.reason === 'clean-exit') return;
+    this.log(`live window crashed on display ${displayId}: ${details && details.reason}`);
+    const entry = this.windows.get(displayId);
+    if (entry && !entry.win.isDestroyed()) entry.win.destroy();
+    this.windows.delete(displayId);
+    const now = Date.now();
+    this.crashes = this.crashes.filter((t) => now - t < 60000);
+    this.crashes.push(now);
+    if (this.crashes.length > 3) {
+      this.lastError = 'The live wallpaper keeps stopping unexpectedly, so Driftwall paused trying. Try another wallpaper or restart it from Settings > Troubleshooting.';
+      this.emit();
+      return;
+    }
+    setTimeout(() => this.sync().catch(() => {}), 1500);
   }
 
   /** A string describing every monitor's position, size and scale. */
@@ -164,17 +310,19 @@ class LiveWallpaperManager {
       fit: live.fit,
       motion: live.motion,
       fps: live.fps,
+      mouseEffects: live.mouseEffects,
     };
   }
 
   /** Sends updated playback options (volume, speed, fit...) to every window. */
   applyOptions() {
     const opts = this.playbackOptions();
-    for (const win of this.windows.values()) {
+    for (const { win } of this.windows.values()) {
       if (win.isDestroyed()) continue;
       win.webContents.setAudioMuted(Boolean(opts.muted));
       win.webContents.send('live:command', { type: 'options', options: opts });
     }
+    this.updatePointerTimer();
   }
 
   setUserPaused(paused) {
@@ -184,76 +332,112 @@ class LiveWallpaperManager {
   }
 
   /** Decides whether to auto-pause, based on the user's settings. */
-  evaluatePause() {
+  evaluatePause(force = false) {
     const live = this.getSettings().live;
-    let reason = null;
-    if (this.locked) reason = 'locked';
-    else if (live.pauseOnBattery && powerMonitor.isOnBatteryPower()) reason = 'battery';
-    else if (live.pauseOnFullscreen && this.foregroundIsFullscreen()) reason = 'fullscreen';
-    if (reason !== this.autoPauseReason) {
-      this.autoPauseReason = reason;
+    let globalReason = null;
+    if (this.locked) globalReason = 'locked';
+    else if (live.pauseOnBattery && powerMonitor.isOnBatteryPower()) globalReason = 'battery';
+    const covered = this.windows.size && (live.pauseOnFullscreen || live.pauseOnMaximized) ? this.coveringApp(live) : null;
+    const coveredId = covered && this.windows.has(covered.displayId) ? covered.displayId : null;
+    const reason = globalReason || (coveredId !== null ? covered.reason : null);
+    const changed = reason !== this.autoPauseReason || coveredId !== this.coveredDisplayId || globalReason !== this.globalPauseReason;
+    this.globalPauseReason = globalReason;
+    this.coveredDisplayId = coveredId;
+    this.autoPauseReason = reason;
+    if (changed || force) {
       this.sendPlayState();
-      this.emit();
+      if (changed) this.emit();
     }
   }
 
-  /** True when the active window covers its whole monitor (games, videos, slides). */
-  foregroundIsFullscreen() {
-    if (!win32.available) return false;
+  /**
+   * Finds an app that hides the wallpaper: full screen (games, videos,
+   * slides) or, if the user wants, simply maximised.
+   * @returns {{displayId: number, reason: 'fullscreen'|'maximized'}|null}
+   */
+  coveringApp(live) {
+    if (!win32.available) return null;
     try {
       const fg = win32.GetForegroundWindow();
-      if (!fg) return false;
-      if (IGNORED_FOREGROUND_CLASSES.has(win32.GetClassName(fg))) return false;
+      if (!fg) return null;
+      if (IGNORED_FOREGROUND_CLASSES.has(win32.GetClassName(fg))) return null;
       const r = win32.GetWindowRect(fg);
-      if (!r) return false;
+      if (!r) return null;
       const rect = screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
-      const b = screen.getDisplayMatching(rect).bounds;
-      return rect.x <= b.x + 1 && rect.y <= b.y + 1 &&
+      const display = screen.getDisplayMatching(rect);
+      const b = display.bounds;
+      const fullscreen = rect.x <= b.x + 1 && rect.y <= b.y + 1 &&
         rect.x + rect.width >= b.x + b.width - 1 && rect.y + rect.height >= b.y + b.height - 1;
+      if (live.pauseOnFullscreen && fullscreen) return { displayId: display.id, reason: 'fullscreen' };
+      if (live.pauseOnMaximized && win32.IsZoomed(fg)) return { displayId: display.id, reason: 'maximized' };
+      return null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   sendPlayState() {
-    const paused = this.isPaused();
-    for (const win of this.windows.values()) {
-      if (!win.isDestroyed()) win.webContents.send('live:command', { type: paused ? 'pause' : 'play' });
+    for (const [id, { win }] of this.windows) {
+      if (!win.isDestroyed()) win.webContents.send('live:command', { type: this.isPausedFor(id) ? 'pause' : 'play' });
     }
   }
 
-  /** Polls for fullscreen apps and Explorer restarts while a wallpaper runs. */
+  /** Polls for full-screen apps and Explorer restarts while a wallpaper runs. */
   startWatching() {
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (!this.windows.size) return;
       this.evaluatePause();
       const sig = desktopHost.desktopSignature();
-      if (sig && this.desktopSig && sig !== this.desktopSig && this.item) {
+      if (sig && this.desktopSig && sig !== this.desktopSig) {
         // Explorer restarted, so our windows lost their parent. Re-create them.
-        this.start(this.item).catch(() => {});
+        this.desktopSig = sig;
+        this.sync({ restart: true }).catch((e) => this.log(`explorer restart: ${e.message}`));
       }
     }, WATCH_INTERVAL_MS);
   }
 
-  stopWindows() {
-    for (const win of this.windows.values()) {
-      if (!win.isDestroyed()) win.destroy();
+  /** Mouse parallax: tells each window where the pointer is, about 30 times a second. */
+  updatePointerTimer() {
+    const wanted = this.windows.size > 0 && this.getSettings().live.mouseEffects;
+    if (wanted && !this.pointerTimer) {
+      this.pointerTimer = setInterval(() => this.sendPointer(), POINTER_INTERVAL_MS);
+    } else if (!wanted && this.pointerTimer) {
+      clearInterval(this.pointerTimer);
+      this.pointerTimer = null;
     }
-    this.windows.clear();
   }
 
-  /** Stops the live wallpaper and restores the normal (static) desktop. */
-  stop() {
-    const wasRunning = this.windows.size > 0;
-    this.stopWindows();
-    this.item = null;
-    this.autoPauseReason = null;
+  sendPointer() {
+    let p;
+    try { p = screen.getCursorScreenPoint(); } catch { return; }
+    for (const [id, entry] of this.windows) {
+      if (entry.win.isDestroyed() || this.isPausedFor(id)) continue;
+      const b = entry.bounds;
+      // 0..1 across this monitor; a little beyond when the mouse is on another one.
+      const x = Math.max(-0.5, Math.min(1.5, (p.x - b.x) / b.width));
+      const y = Math.max(-0.5, Math.min(1.5, (p.y - b.y) / b.height));
+      const key = `${x.toFixed(3)},${y.toFixed(3)}`;
+      if (key === entry.lastPointer) continue;
+      entry.lastPointer = key;
+      entry.win.webContents.send('live:command', { type: 'pointer', x, y });
+    }
+  }
+
+  stopTimers() {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
-    if (wasRunning) {
+    if (this.pointerTimer) { clearInterval(this.pointerTimer); this.pointerTimer = null; }
+  }
+
+  /** Closes every live window right away (used when quitting). */
+  shutdown() {
+    const hadWindows = this.windows.size > 0;
+    for (const { win } of this.windows.values()) if (!win.isDestroyed()) win.destroy();
+    this.windows.clear();
+    this.stopTimers();
+    if (hadWindows) {
       try { wallpaper.refreshDesktop(); } catch { /* ignore */ }
     }
-    this.emit();
   }
 
   emit() {
@@ -261,4 +445,4 @@ class LiveWallpaperManager {
   }
 }
 
-module.exports = { LiveWallpaperManager };
+module.exports = { LiveWallpaperManager, setupLiveSession, LIVE_PARTITION };

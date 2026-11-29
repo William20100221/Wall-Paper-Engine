@@ -38,6 +38,8 @@ const C = {
   WS_POPUP: 0x80000000,
   WS_EX_TOOLWINDOW: 0x00000080,
   WS_EX_NOACTIVATE: 0x08000000,
+  WS_EX_LAYERED: 0x00080000,
+  LWA_ALPHA: 0x2,
   SM_XVIRTUALSCREEN: 76,
   SM_YVIRTUALSCREEN: 77,
   SM_CXVIRTUALSCREEN: 78,
@@ -69,6 +71,9 @@ let api = {
   GetWindowRect: unsupported,
   GetClassName: unsupported,
   IsWindow: unsupported,
+  IsZoomed: unsupported,
+  GetCursorPos: unsupported,
+  SetLayeredWindowAttributes: unsupported,
   getCurrentWallpaper: unsupported,
 };
 
@@ -82,7 +87,9 @@ if (isWindows) {
   // intptr_t (instead of opaque pointers) makes comparing them trivial.
   koffi.alias('HWND', 'intptr_t');
 
-  const RECT = koffi.struct('RECT', { left: 'long', top: 'long', right: 'long', bottom: 'long' });
+  // Windows' LONG is always 32-bit, so we spell it int32_t (C's `long` is
+  // 64-bit on Linux, where the tests run).
+  const RECT = koffi.struct('RECT', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' });
   const EnumWindowsProc = koffi.proto('bool __stdcall EnumWindowsProc(HWND hwnd, intptr_t lParam)');
 
   const FindWindowW = user32.func('HWND __stdcall FindWindowW(str16 cls, str16 name)');
@@ -114,6 +121,11 @@ if (isWindows) {
   const GetWindowRectRaw = user32.func('bool __stdcall GetWindowRect(HWND hwnd, _Out_ RECT *rect)');
   const GetClassNameW = user32.func('int __stdcall GetClassNameW(HWND hwnd, void *buf, int max)');
   const IsWindow = user32.func('bool __stdcall IsWindow(HWND hwnd)');
+  const IsZoomed = user32.func('bool __stdcall IsZoomed(HWND hwnd)');
+  const POINT = koffi.struct('POINT', { x: 'int32_t', y: 'int32_t' });
+  const GetCursorPosRaw = user32.func('bool __stdcall GetCursorPos(_Out_ POINT *point)');
+  const SetLayeredWindowAttributes = user32.func('bool __stdcall SetLayeredWindowAttributes(HWND hwnd, uint32_t key, uint8_t alpha, uint32_t flags)');
+  void POINT;
 
   api = {
     available: true,
@@ -138,6 +150,13 @@ if (isWindows) {
     GetSystemMetrics,
     GetForegroundWindow,
     IsWindow,
+    IsZoomed,
+    SetLayeredWindowAttributes,
+    /** Mouse position in physical screen pixels, or null. */
+    GetCursorPos() {
+      const p = {};
+      return GetCursorPosRaw(p) ? p : null;
+    },
     GetWindowRect(hwnd) {
       const rect = {};
       return GetWindowRectRaw(hwnd, rect) ? rect : null;

@@ -15,9 +15,11 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const cursors = require('./cursors');
-const { looksLikeCursor } = require('./curfile');
+const { looksLikeCursor, parseAni } = require('./curfile');
 
-const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.bmp', '.webp', '.jfif'];
+const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.bmp', '.webp', '.jfif', '.avif'];
+/** Picture types Windows can't always use as a wallpaper; main.js converts them to JPEG first. */
+const CONVERT_EXT = ['.webp', '.avif'];
 const GIF_EXT = ['.gif'];
 const VIDEO_EXT = ['.mp4', '.webm', '.m4v', '.ogv', '.mkv'];
 const WEB_EXT = ['.html', '.htm'];
@@ -102,11 +104,47 @@ class Library {
     this.save();
   }
 
-  /** Adds `url` (a file:// link the UI can display) to an item. */
+  /**
+   * Adds `url` (a file:// link the UI can display) to an item. Animated .ani
+   * cursors also get `previewUrl`: their first frame as a .cur, because
+   * browsers can't draw .ani files.
+   */
   toPublic(item) {
     if (!item) return null;
     if (item.kind === 'scene') return { ...item };
-    return { ...item, url: pathToFileURL(item.file).href };
+    const out = { ...item, url: pathToFileURL(item.file).href };
+    if (item.kind === 'cursor' && item.file.toLowerCase().endsWith('.ani')) {
+      const preview = this.aniPreview(item.file);
+      if (preview) {
+        out.previewUrl = pathToFileURL(preview.first).href;
+        out.animated = true;
+        out.frameUrls = preview.frames.map((f) => pathToFileURL(f).href);
+        out.frameDelays = preview.delays;
+      }
+    }
+    return out;
+  }
+
+  /** Extracts (once) the frames of an .ani file to small .cur files for previews. */
+  aniPreview(file) {
+    const dir = `${file}.frames`;
+    const indexFile = path.join(dir, 'frames.json');
+    try {
+      if (fs.existsSync(indexFile)) return JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+      const ani = parseAni(fs.readFileSync(file));
+      fs.mkdirSync(dir, { recursive: true });
+      const frames = ani.frames.slice(0, 64).map((buf, i) => {
+        const f = path.join(dir, `${i}.cur`);
+        fs.writeFileSync(f, buf);
+        return f;
+      });
+      const delays = frames.map((_, i) => Math.round((ani.rates[i] || ani.rates[0] || 6) * (1000 / 60)));
+      const info = { first: frames[0], frames, delays };
+      fs.writeFileSync(indexFile, JSON.stringify(info));
+      return info;
+    } catch {
+      return null; // unusual .ani: the UI falls back to an "Animated" label
+    }
   }
 
   list() {
@@ -133,7 +171,9 @@ class Library {
     }
     const id = crypto.randomUUID();
     const sub = kind === 'cursor' ? 'cursors' : 'wallpapers';
-    const dest = path.join(this.root, sub, `${id}${path.extname(src).toLowerCase()}`);
+    let ext = path.extname(src).toLowerCase();
+    if (ext === '.jfif' || ext === '.jpeg') ext = '.jpg'; // same format, friendlier name for Windows
+    const dest = path.join(this.root, sub, `${id}${ext}`);
     fs.copyFileSync(src, dest);
     const item = {
       id,
@@ -247,6 +287,8 @@ class Library {
     if (idx < 0) return false;
     const [item] = this.data.items.splice(idx, 1);
     try { fs.unlinkSync(item.file); } catch { /* already gone */ }
+    try { fs.rmSync(`${item.file}.frames`, { recursive: true, force: true }); } catch { /* none */ }
+    try { fs.rmSync(`${item.file}.jpg`, { force: true }); } catch { /* no converted copy */ }
     for (const set of this.data.cursorSets) {
       for (const [role, itemId] of Object.entries(set.roles)) if (itemId === id) delete set.roles[role];
     }
@@ -286,4 +328,4 @@ class Library {
   }
 }
 
-module.exports = { Library, kindForFile, prettyName, SCENES, IMAGE_EXT, GIF_EXT, VIDEO_EXT, WEB_EXT, CURSOR_EXT };
+module.exports = { Library, kindForFile, prettyName, SCENES, CONVERT_EXT, IMAGE_EXT, GIF_EXT, VIDEO_EXT, WEB_EXT, CURSOR_EXT };

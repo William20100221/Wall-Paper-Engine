@@ -31,13 +31,17 @@
 
 | | |
 |---|---|
-| **Wallpapers** | Set any picture as your desktop background with Fill / Fit / Stretch / Center / Tile / Span. |
-| **Live wallpapers** | Play videos (MP4, WebM...), GIFs, web pages, or the four built-in animated scenes *behind your desktop icons*. Still pictures can play as live wallpapers with a slow drift, zoom or breathe effect. Works on every monitor. |
-| **Smart pausing** | Live wallpapers pause by themselves during full-screen games and movies, on battery, and when the PC is locked, so they never slow you down. |
-| **Cursors** | Apply whole cursor sets (all 17 Windows pointers), import packs (folder, `.cur`, `.ani` or `install.inf`), edit each pointer, change the pointer size, and restore your original cursors with one click. |
-| **Cursor maker** | Turn any picture into a crisp multi-size `.cur`: it removes a plain background, crops, finds the tip of the arrow, and lets you click to set the exact click point. |
-| **AI Studio** | Bring your own API key (OpenAI, Google Gemini or any OpenAI-compatible service). Pick one of 14 ready-made style templates, type a few words, optionally add a reference picture, and get a wallpaper or a cursor. You can see and edit the full prompt. |
-| **Automation** | Slideshow (every 5 minutes to every day, shuffle or in order), day & night wallpapers, and automatic Windows light / dark mode switching. |
+| **Wallpapers** | Set any picture (JPG, PNG, BMP, WebP, AVIF, JFIF) as your desktop background with Fill / Fit / Stretch / Center / Tile / Span. WebP and AVIF are converted for Windows automatically. |
+| **Live wallpapers** | Play videos (MP4, WebM...), GIFs, web pages, or the four built-in animated scenes *behind your desktop icons*. Still pictures can play as live wallpapers with a slow drift, zoom or breathe effect. Optional mouse parallax makes them move gently with your mouse. |
+| **Every monitor its own** | Show the same wallpaper everywhere, or pick a different picture or live wallpaper for each monitor. |
+| **Smart pausing** | Live wallpapers pause by themselves during full-screen games and movies (only on that monitor), when an app is maximised (optional), on battery, and when the PC is locked. |
+| **Safe web wallpapers** | `.html` wallpapers run sandboxed and offline: they can't read your files or use the internet unless you allow it. |
+| **Cursors** | Apply whole cursor sets (all 17 Windows pointers), import packs (folder, `.cur`, `.ani` or `install.inf`), edit each pointer, change the pointer size, and restore your original cursors with one click. Animated `.ani` cursors play in the app's previews. |
+| **Cursor maker** | Turn any picture into a crisp multi-size `.cur`: it removes a plain background, crops, finds the tip of the arrow, and lets you click to set the exact click point. Animated GIFs become animated `.ani` cursors. |
+| **AI Studio** | Bring your own API key (OpenAI, Google Gemini or any OpenAI-compatible service). Pick one of 14 ready-made style templates, type a few words, optionally add a reference picture, and get a wallpaper or a cursor. Make a whole matching cursor set from one result. Your last 20 prompts are one click away. |
+| **Windows colours** | Light / dark mode, the accent colour (pick one, or let it follow your wallpaper; experimental), and the lock screen picture. |
+| **Automation** | Slideshow (every 5 minutes to every day, shuffle or in order), or day & night wallpapers with automatic light / dark mode. |
+| **Troubleshooting** | Settings shows your Windows build and how live wallpapers are attached, lets you switch method (classic or Windows 11 24H2), restart them, and open the log. |
 | **Tray app** | Keeps running quietly in the system tray, can start with Windows and brings your live wallpaper back after a restart. |
 
 It ships with 6 original wallpapers, 4 animated scenes and 2 cursor sets (Midnight and Snow), all generated from code in this repo.
@@ -68,21 +72,26 @@ src/
   main/            the "back end" (Node.js, runs with Windows access)
     main.js        window, tray icon, and every action the UI can ask for
     wallpaper.js   still wallpapers via SystemParametersInfo
-    live.js        live wallpaper windows, auto-pause, Explorer restart recovery
+    live.js        live wallpaper windows per monitor, auto-pause, parallax, offline web session, Explorer restart recovery
+    media-helper.js a hidden page that converts WebP/AVIF and measures a wallpaper's colour
     native/
-      win32.js        bindings to user32.dll (via koffi, no C++ compiler needed)
-      desktop-host.js puts a window behind the desktop icons (WorkerW technique, incl. Windows 11 24H2)
-      registry.js     per-user registry access through reg.exe (no admin rights)
+      win32.js            bindings to user32.dll (via koffi, no C++ compiler needed)
+      desktop-host.js     puts a window behind the desktop icons (WorkerW technique, incl. Windows 11 24H2)
+      desktop-wallpaper.js a different still picture per monitor (IDesktopWallpaper COM interface)
+      registry.js         per-user registry access through advapi32 (Unicode-safe, no admin rights)
     cursors.js     Windows pointer roles, apply / restore / size, install.inf parsing
-    curfile.js     writes .cur files from pixels
+    curfile.js     writes .cur and animated .ani files from pixels
     automation.js  slideshow and day & night
     theme.js       Windows light / dark mode
+    accent.js      Windows accent colour (experimental)
+    lockscreen.js  lock screen picture (WinRT through the built-in Windows PowerShell)
     ai/prompts.js  the prompt templates and the rules added to every prompt
     ai/providers.js OpenAI, Gemini and OpenAI-compatible image APIs
     library.js, settings.js, secrets.js   your files, settings and encrypted keys
   preload/         the small, safe bridge between the UI and the back end
   renderer/        the user interface (plain HTML/CSS/JS, no build step)
   live/            the page that plays inside each live wallpaper window + animated scenes
+  helper/          the hidden page used by media-helper.js
 assets/            icon, sample wallpapers, built-in cursor sets
 scripts/           asset generator and build hook
 test/              unit tests (run with: npm test)
@@ -95,7 +104,7 @@ Driftwall only changes per-user settings (`HKEY_CURRENT_USER`), never needs admi
 ```bash
 npm install
 npm start        # run the app
-npm test         # 23 unit tests
+npm test         # 32 unit tests
 npm run build    # Windows installer + zip in ./release
 python scripts/generate_assets.py   # re-draw the built-in artwork (needs pillow + numpy)
 ```

@@ -37,7 +37,7 @@ const ROLES = [
   { id: 'SizeNESW', label: 'Diagonal resize 2', hotspot: 'center' },
   { id: 'SizeAll', label: 'Move', hotspot: 'center' },
   { id: 'UpArrow', label: 'Alternate select', hotspot: 'top-center' },
-  { id: 'Hand', label: 'Link select', hotspot: 'top-left' },
+  { id: 'Hand', label: 'Link select', hotspot: 'top-tip' },
   { id: 'Pin', label: 'Location select', hotspot: 'bottom-center' },
   { id: 'Person', label: 'Person select', hotspot: 'top-left' },
 ];

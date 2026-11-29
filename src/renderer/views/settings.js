@@ -37,6 +37,38 @@
     });
   }
 
+  /** Names for the two ways a live wallpaper can be placed behind the icons. */
+  const HOST_MODES = [
+    { value: 'auto', label: 'Automatic' },
+    { value: 'classic', label: 'Classic' },
+    { value: 'modern', label: 'Windows 11 24H2+' },
+  ];
+
+  function troubleshooting(state) {
+    const d = state.diagnostics || {};
+    const build = d.windowsBuild ? `Windows build ${d.windowsBuild}${d.windowsBuild >= 26100 ? ' (24H2 or newer)' : ''}` : 'Not running on Windows';
+    const used = { classic: 'classic method', modern: '24H2 method', 'preview-window': 'preview window' }[d.hostMode] || 'not started yet';
+    return section('Troubleshooting', 'If a live wallpaper shows on top of your icons, stays black or does not appear, try these.',
+      DW.listRow({ icon: 'info', title: 'Your system', desc: `${build} · Live wallpaper uses the ${used}` }),
+      DW.listRow({
+        icon: 'layers', title: 'How live wallpapers join the desktop',
+        desc: 'Automatic picks the right one for your Windows. Change it only if live wallpapers look wrong.',
+        control: DW.segmented(HOST_MODES, state.settings.live.hostMode || 'auto', (v) => liveOpt({ hostMode: v }, 'Live wallpaper restarted')),
+      }),
+      DW.listRow({
+        icon: 'refresh', title: 'Restart live wallpaper', desc: 'Re-creates the live wallpaper windows on every monitor',
+        control: h('button', { class: 'btn sm', disabled: !state.live.running, onclick: (e) => DW.run(() => DW.api.live.restart(), { button: e.currentTarget, success: 'Live wallpaper restarted' }) }, 'Restart'),
+      }),
+      DW.listRow({
+        icon: 'edit', title: 'Open the log', desc: 'Attach it when you report a problem on GitHub',
+        control: h('button', { class: 'btn sm', onclick: () => DW.run(() => DW.api.openLog()) }, 'Open log'),
+      }));
+  }
+
+  function liveOpt(patch, success) {
+    return DW.run(() => DW.api.live.setOptions(patch), success ? { success } : {});
+  }
+
   function render(state) {
     const s = state.settings;
     const upd = (sec, patch) => DW.run(() => DW.api.settings.update(sec, patch));
@@ -65,10 +97,13 @@
             }))),
           })),
 
-        section('Live wallpaper performance', 'Lower settings use less power and keep games smooth.',
-          DW.listRow({ icon: 'film', title: 'Scene smoothness', control: DW.segmented([15, 30, 60].map((v) => ({ value: v, label: `${v} fps` })), s.live.fps, (v) => DW.run(() => DW.api.live.setOptions({ fps: v }))) }),
-          DW.listRow({ icon: 'maximize', title: 'Pause during full-screen apps', control: DW.toggle(s.live.pauseOnFullscreen, (v) => DW.run(() => DW.api.live.setOptions({ pauseOnFullscreen: v })), 'Pause during full-screen apps') }),
-          DW.listRow({ icon: 'battery', title: 'Pause on battery', control: DW.toggle(s.live.pauseOnBattery, (v) => DW.run(() => DW.api.live.setOptions({ pauseOnBattery: v })), 'Pause on battery') })),
+        section('Live wallpapers', 'Lower settings use less power and keep games smooth.',
+          DW.listRow({ icon: 'film', title: 'Scene smoothness', control: DW.segmented([15, 30, 60].map((v) => ({ value: v, label: `${v} fps` })), s.live.fps, (v) => liveOpt({ fps: v })) }),
+          DW.listRow({ icon: 'maximize', title: 'Pause during full-screen apps', desc: 'Only the monitor with the game or video pauses', control: DW.toggle(s.live.pauseOnFullscreen, (v) => liveOpt({ pauseOnFullscreen: v }), 'Pause during full-screen apps') }),
+          DW.listRow({ icon: 'layers', title: 'Also pause when an app is maximised', desc: 'Saves power when a window covers the wallpaper anyway', control: DW.toggle(s.live.pauseOnMaximized, (v) => liveOpt({ pauseOnMaximized: v }), 'Pause when an app is maximised') }),
+          DW.listRow({ icon: 'battery', title: 'Pause on battery', control: DW.toggle(s.live.pauseOnBattery, (v) => liveOpt({ pauseOnBattery: v }), 'Pause on battery') }),
+          DW.listRow({ icon: 'cursor', title: 'Move with the mouse', desc: 'Wallpapers shift gently as you move the mouse; scenes react too', control: DW.toggle(s.live.mouseEffects, (v) => liveOpt({ mouseEffects: v }), 'Move with the mouse') }),
+          DW.listRow({ icon: 'globe', title: 'Let web wallpapers use the internet', desc: 'Off keeps .html wallpapers offline, so they can\'t track you or download things', control: DW.toggle(s.live.allowWebInternet, (v) => liveOpt({ allowWebInternet: v }), 'Let web wallpapers use the internet') })),
 
         section('AI keys', 'Bring your own key. Keys are encrypted with Windows (DPAPI), stay on this PC, and are never put in any project file.',
           ...state.providers.map((p) => keyRow(state, p)),
@@ -87,6 +122,8 @@
 
         section('Your data', null,
           DW.listRow({ icon: 'folder', title: 'Open the Driftwall data folder', desc: 'Your library, settings and logs (%APPDATA%\\Driftwall)', control: h('button', { class: 'btn sm', onclick: () => DW.run(() => DW.api.openDataFolder()) }, 'Open') })),
+
+        troubleshooting(state),
 
         h('div', { class: 'card card-pad' },
           h('div', { class: 'row', style: { gap: '16px', alignItems: 'flex-start' } },

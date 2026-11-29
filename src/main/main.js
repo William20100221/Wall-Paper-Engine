@@ -14,18 +14,24 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const {
-  app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeTheme, nativeImage, safeStorage, Notification,
+  app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeTheme, nativeImage, safeStorage, Notification, screen,
 } = require('electron');
 
 const { SettingsStore } = require('./settings');
-const { Library } = require('./library');
+const { Library, CONVERT_EXT } = require('./library');
 const { SecretStore } = require('./secrets');
-const { LiveWallpaperManager } = require('./live');
+const { LiveWallpaperManager, setupLiveSession } = require('./live');
 const { Automation } = require('./automation');
 const wallpaper = require('./wallpaper');
 const cursors = require('./cursors');
 const theme = require('./theme');
-const { buildCur } = require('./curfile');
+const accent = require('./accent');
+const lockscreen = require('./lockscreen');
+const mediaHelper = require('./media-helper');
+const desktopWallpaper = require('./native/desktop-wallpaper');
+const desktopHost = require('./native/desktop-host');
+const win32 = require('./native/win32');
+const { buildCur, buildAni } = require('./curfile');
 const prompts = require('./ai/prompts');
 const providers = require('./ai/providers');
 
@@ -67,9 +73,16 @@ function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
 
+function logFile() {
+  return path.join(app.getPath('userData'), 'driftwall.log');
+}
+
 function log(msg) {
   try {
-    fs.appendFileSync(path.join(app.getPath('userData'), 'driftwall.log'), `${new Date().toISOString()} ${msg}\n`);
+    const file = logFile();
+    // Keep the log small: start a fresh one when it passes 1 MB.
+    try { if (fs.statSync(file).size > 1024 * 1024) fs.renameSync(file, `${file}.old`); } catch { /* no log yet */ }
+    fs.appendFileSync(file, `${new Date().toISOString()} ${msg}\n`);
   } catch { /* logging must never crash the app */ }
 }
 
@@ -86,6 +99,13 @@ function fullState() {
     settings: settings.get(),
     library: library.list(),
     live: live.state,
+    displays: displayList(),
+    diagnostics: {
+      windowsBuild: process.platform === 'win32' ? desktopHost.windowsBuild() : null,
+      hostMode: live.state.hostMode,
+      hostModeSetting: settings.get().live.hostMode,
+      logFile: logFile(),
+    },
     currentWallpaper: wallpaper.getCurrentWallpaper(),
     secrets: secrets.status(),
     canSaveKeys: secrets.canPersist(),
@@ -98,25 +118,180 @@ function fullState() {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Wallpapers on one or all monitors
+// ---------------------------------------------------------------------------
+
+/** Monitors, left to right, with what Driftwall shows on each. */
+function displayList() {
+  const s = settings.get();
+  const plan = desktopPlan();
+  const primary = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays()
+    .slice()
+    .sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)
+    .map((d, i) => {
+      const shown = plan.screens.find((x) => x.displayId === d.id);
+      return {
+        id: String(d.id),
+        number: i + 1,
+        label: d.label || `Display ${i + 1}`,
+        primary: d.id === primary,
+        resolution: `${Math.round(d.bounds.width * d.scaleFactor)} x ${Math.round(d.bounds.height * d.scaleFactor)}`,
+        custom: Boolean(s.displays[String(d.id)]),
+        itemId: shown && shown.item ? shown.item.id : null,
+        live: Boolean(shown && shown.live),
+      };
+    });
+}
+
+/**
+ * What every monitor should show: its own choice if it has one, otherwise
+ * the main wallpaper (live if one is set, else the still picture).
+ */
+function desktopPlan() {
+  const s = settings.get();
+  const defaultLive = s.live.currentItemId ? library.get(s.live.currentItemId) : null;
+  const defaultStill = !defaultLive && s.static.currentItemId ? library.get(s.static.currentItemId) : null;
+  const screens = screen.getAllDisplays().map((d) => {
+    const own = s.displays[String(d.id)];
+    const ownItem = own ? library.get(own.itemId) : null;
+    if (ownItem) return { displayId: d.id, item: ownItem, live: Boolean(own.live) };
+    if (defaultLive) return { displayId: d.id, item: defaultLive, live: true };
+    return { displayId: d.id, item: defaultStill, live: false };
+  });
+  return { defaultItem: defaultLive, screens };
+}
+
+/** The plan in the form the live wallpaper manager wants. */
+function livePlan() {
+  const plan = desktopPlan();
+  const byDisplay = new Map();
+  for (const x of plan.screens) if (x.item && x.live) byDisplay.set(x.displayId, x.item);
+  return { defaultItem: plan.defaultItem, byDisplay };
+}
+
+/**
+ * Windows can't always show WebP or AVIF pictures as a wallpaper (and never
+ * on the lock screen), so those are converted to JPEG once and cached.
+ */
+async function windowsReadyFile(item) {
+  const ext = path.extname(item.file).toLowerCase();
+  if (!CONVERT_EXT.includes(ext)) return item.file;
+  const out = `${item.file}.jpg`;
+  if (!fs.existsSync(out)) {
+    const tmp = await mediaHelper.convertToJpegFile(item.file);
+    fs.copyFileSync(tmp, out);
+    try { fs.rmSync(path.dirname(tmp), { recursive: true, force: true }); } catch { /* temp folder */ }
+  }
+  return out;
+}
+
+function findDisplay(displayId) {
+  return screen.getAllDisplays().find((d) => String(d.id) === String(displayId)) || null;
+}
+
+/** Puts a still picture on one monitor (Windows 8 and newer). */
+async function setStillOnDisplay(item, display, fit) {
+  if (!win32.available) throw new Error('Setting the wallpaper only works on Windows.');
+  const file = await windowsReadyFile(item);
+  desktopWallpaper.setWallpaperForMonitor(screen.dipToScreenRect(null, display.bounds), file, fit === 'span' ? 'fill' : fit);
+}
+
 /**
  * Applies any library item as the wallpaper: still images become a normal
  * Windows wallpaper; videos, GIFs, scenes and web pages run as live ones.
+ * @param {object} item
+ * @param {{fit?: string, asLive?: boolean, display?: string|null}} [opts]
+ *   display: a monitor id to change only that monitor (default: all monitors)
  */
-async function applyItem(item, { fit, asLive = false } = {}) {
+async function applyItem(item, { fit, asLive = false, display = null } = {}) {
   if (!item) throw new Error('That wallpaper no longer exists.');
-  if (LIVE_KINDS.has(item.kind) || asLive) {
-    await live.start(item);
+  if (item.kind === 'cursor') throw new Error('Cursors cannot be used as wallpapers.');
+  const showLive = LIVE_KINDS.has(item.kind) || Boolean(asLive);
+  const useFit = fit || settings.get().static.fit;
+  const many = screen.getAllDisplays().length > 1;
+  const target = display !== null && display !== undefined && display !== '' && many ? findDisplay(display) : null;
+  if (display && many && !target) throw new Error('That monitor is not connected any more.');
+
+  if (target) {
+    // Only this monitor changes.
+    if (!showLive) await setStillOnDisplay(item, target, useFit);
+    settings.set('displays', { ...settings.get().displays, [String(target.id)]: { itemId: item.id, live: showLive } });
+    await live.sync();
+  } else if (showLive) {
+    settings.set('displays', {});
     settings.update('live', { currentItemId: item.id });
-  } else if (item.kind === 'image') {
-    live.stop();
-    const useFit = fit || settings.get().static.fit;
-    await wallpaper.setStaticWallpaper(item.file, useFit);
+    try {
+      await live.sync();
+    } catch (err) {
+      settings.update('live', { currentItemId: null });
+      await live.sync().catch(() => {});
+      throw err;
+    }
+  } else {
+    settings.set('displays', {});
+    await wallpaper.setStaticWallpaper(await windowsReadyFile(item), useFit);
     settings.update('static', { currentItemId: item.id, fit: useFit });
     settings.update('live', { currentItemId: null });
-  } else {
-    throw new Error('Cursors cannot be used as wallpapers.');
+    await live.sync({ skipRefresh: true });
   }
   broadcastState();
+  // Accent colour and lock screen follow the main (or primary-monitor) wallpaper.
+  if (!target || target.id === screen.getPrimaryDisplay().id) {
+    afterWallpaperChange(item).catch((e) => log(`after wallpaper change: ${e.message}`));
+  }
+}
+
+/** A monitor goes back to showing the main wallpaper. */
+async function clearDisplay(displayId) {
+  const displays = { ...settings.get().displays };
+  delete displays[String(displayId)];
+  settings.set('displays', displays);
+  const d = findDisplay(displayId);
+  const s = settings.get();
+  const still = !s.live.currentItemId && s.static.currentItemId ? library.get(s.static.currentItemId) : null;
+  if (d && still) await setStillOnDisplay(still, d, s.static.fit).catch((e) => log(`clear display: ${e.message}`));
+  await live.sync();
+  broadcastState();
+}
+
+/** Stops every live wallpaper; monitors go back to their still pictures. */
+async function stopLive() {
+  const displays = Object.fromEntries(Object.entries(settings.get().displays).filter(([, v]) => !v.live));
+  settings.set('displays', displays);
+  settings.update('live', { currentItemId: null });
+  await live.sync();
+  broadcastState();
+}
+
+/** What the primary monitor shows (used for the automatic accent colour). */
+function currentMainItem() {
+  const primary = screen.getPrimaryDisplay().id;
+  const shown = desktopPlan().screens.find((x) => x.displayId === primary);
+  return shown ? shown.item : null;
+}
+
+/** The colour to use as the Windows accent for a wallpaper. */
+async function colorForItem(item) {
+  if (item.kind === 'scene') return accent.SCENE_COLORS[item.scene] || null;
+  if (item.kind === 'web') return null;
+  return mediaHelper.dominantColor(item.file, item.kind === 'video' ? 'video' : 'image');
+}
+
+async function afterWallpaperChange(item) {
+  const w = settings.get().windows;
+  if (w.accentMode === 'auto' && win32.available) {
+    const color = await colorForItem(item).catch((e) => { log(`accent colour: ${e.message}`); return null; });
+    if (color) {
+      const used = await accent.setAccentColor(color);
+      settings.update('windows', { accentColor: used });
+      broadcastState();
+    }
+  }
+  if (w.lockScreenSync && item.kind === 'image' && win32.available) {
+    await lockscreen.setLockScreenImage(await windowsReadyFile(item));
+  }
 }
 
 /** Saves the user's original cursors once, before Driftwall first changes them. */
@@ -215,7 +390,7 @@ function rebuildTrayMenu() {
       enabled: state.running,
       click: () => { live.setUserPaused(!state.userPaused); broadcastState(); },
     },
-    { label: 'Stop live wallpaper', enabled: state.running, click: () => { live.stop(); settings.update('live', { currentItemId: null }); broadcastState(); } },
+    { label: 'Stop live wallpaper', enabled: state.running, click: () => stopLive().catch((e) => log(e.message)) },
     { label: 'Next slideshow wallpaper', enabled: s.slideshow.itemIds.length > 0, click: () => automation.nextSlide().catch((e) => log(e.message)) },
     { type: 'separator' },
     { label: 'Quit Driftwall', click: () => { quitting = true; app.quit(); } },
@@ -241,6 +416,10 @@ function handle(channel, fn) {
 function registerIpc() {
   handle('app:getState', () => fullState());
   handle('app:openDataFolder', () => shell.openPath(app.getPath('userData')));
+  handle('app:openLog', () => {
+    if (!fs.existsSync(logFile())) log('Log opened (nothing has gone wrong yet).');
+    return shell.openPath(logFile());
+  });
   handle('app:openExternal', (url) => {
     if (!/^https:\/\//i.test(String(url))) throw new Error('Only https links can be opened.');
     return shell.openExternal(url);
@@ -251,7 +430,7 @@ function registerIpc() {
     const filters = kind === 'cursor'
       ? [{ name: 'Cursors', extensions: ['cur', 'ani', 'inf'] }]
       : [
-        { name: 'Wallpapers', extensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp', 'jfif', 'gif', 'mp4', 'webm', 'm4v', 'mkv', 'html', 'htm'] },
+        { name: 'Wallpapers', extensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp', 'avif', 'jfif', 'gif', 'mp4', 'webm', 'm4v', 'mkv', 'html', 'htm'] },
         { name: 'All files', extensions: ['*'] },
       ];
     const res = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'], filters });
@@ -274,34 +453,71 @@ function registerIpc() {
     return out;
   });
   handle('library:update', (id, patch) => { const r = library.update(String(id), patch || {}); broadcastState(); return r; });
-  handle('library:remove', (id) => {
+  handle('library:remove', async (id) => {
     id = String(id);
     const s = settings.get();
-    if (s.live.currentItemId === id) { live.stop(); settings.update('live', { currentItemId: null }); }
+    if (s.live.currentItemId === id) settings.update('live', { currentItemId: null });
+    if (s.static.currentItemId === id) settings.update('static', { currentItemId: null });
+    settings.set('displays', Object.fromEntries(Object.entries(s.displays).filter(([, v]) => v.itemId !== id)));
     settings.update('slideshow', { itemIds: s.slideshow.itemIds.filter((x) => x !== id) });
+    if (s.schedule.dayItemId === id) settings.update('schedule', { dayItemId: null });
+    if (s.schedule.nightItemId === id) settings.update('schedule', { nightItemId: null });
+    await live.sync();
     library.remove(id);
     broadcastState();
     return true;
   });
 
   // ---- Wallpapers ----
-  handle('wallpaper:apply', (id, opts = {}) => applyItem(library.get(String(id)), opts));
+  handle('wallpaper:apply', (id, opts = {}) => applyItem(library.get(String(id)), {
+    fit: opts.fit, asLive: Boolean(opts.asLive), display: opts.display ? String(opts.display) : null,
+  }));
+  handle('wallpaper:clearDisplay', (displayId) => clearDisplay(String(displayId)));
   handle('wallpaper:setFit', async (fit) => {
     if (!wallpaper.FIT_MODES[fit]) throw new Error('Unknown fit mode.');
     settings.update('static', { fit });
-    const current = library.get(settings.get().static.currentItemId);
-    if (current && !live.state.running) await wallpaper.setStaticWallpaper(current.file, fit);
+    const s = settings.get();
+    const current = library.get(s.static.currentItemId);
+    if (current && !s.live.currentItemId && !Object.keys(s.displays).length) {
+      await wallpaper.setStaticWallpaper(await windowsReadyFile(current), fit);
+    }
     broadcastState();
   });
-  handle('live:stop', () => { live.stop(); settings.update('live', { currentItemId: null }); broadcastState(); });
+  handle('wallpaper:setLockScreen', async (id) => {
+    const item = library.get(String(id));
+    if (!item || item.kind !== 'image') throw new Error('Only still pictures can be used on the lock screen.');
+    await lockscreen.setLockScreenImage(await windowsReadyFile(item));
+  });
+  handle('live:stop', () => stopLive());
   handle('live:pause', (paused) => { live.setUserPaused(Boolean(paused)); broadcastState(); });
-  handle('live:options', (patch) => {
-    const allowed = ['muted', 'volume', 'speed', 'fit', 'motion', 'fps', 'pauseOnFullscreen', 'pauseOnBattery'];
+  handle('live:restart', () => live.sync({ restart: true }).then(() => broadcastState()));
+  handle('live:options', async (patch) => {
+    const allowed = ['muted', 'volume', 'speed', 'fit', 'motion', 'fps', 'pauseOnFullscreen', 'pauseOnMaximized', 'pauseOnBattery', 'mouseEffects', 'allowWebInternet', 'hostMode'];
     const clean = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
+    if ('hostMode' in clean && !['auto', 'classic', 'modern'].includes(clean.hostMode)) throw new Error('Unknown method.');
+    const before = settings.get().live;
+    const needsRestart = ('hostMode' in clean && clean.hostMode !== before.hostMode) ||
+      ('allowWebInternet' in clean && clean.allowWebInternet !== before.allowWebInternet);
     settings.update('live', clean);
+    if (needsRestart) await live.sync({ restart: true }).catch((e) => log(`live restart: ${e.message}`));
     live.applyOptions();
     live.evaluatePause();
     broadcastState();
+  });
+
+  // ---- Windows accent colour (experimental) ----
+  handle('windows:setAccent', async ({ mode, color } = {}) => {
+    if (!['off', 'auto', 'manual'].includes(mode)) throw new Error('Unknown accent mode.');
+    let used = settings.get().windows.accentColor;
+    if (mode === 'manual' && color) used = await accent.setAccentColor(color);
+    if (mode === 'auto') {
+      const current = currentMainItem();
+      const found = current ? await colorForItem(current).catch(() => null) : null;
+      if (found) used = await accent.setAccentColor(found);
+    }
+    settings.update('windows', { accentMode: mode, accentColor: used });
+    broadcastState();
+    return used;
   });
 
   // ---- Cursors ----
@@ -342,19 +558,30 @@ function registerIpc() {
    * Creates a .cur from pixels prepared by the UI (AI result or any image).
    * images: [{ width, height, rgba }] at several sizes; hotspot is 0..1.
    */
-  handle('cursors:createFromPixels', ({ name, role, images, hotspot, prompt }) => {
-    if (!Array.isArray(images) || !images.length) throw new Error('No image data.');
+  handle('cursors:createFromPixels', ({ name, role, images, frames, hotspot, prompt }) => {
     const hx = Math.min(1, Math.max(0, Number(hotspot?.x) || 0));
     const hy = Math.min(1, Math.max(0, Number(hotspot?.y) || 0));
-    const buf = buildCur(images.map((img) => ({
+    const toImages = (list) => list.map((img) => ({
       width: img.width,
       height: img.height,
       rgba: Buffer.from(img.rgba),
       hotspotX: hx * (img.width - 1),
       hotspotY: hy * (img.height - 1),
-    })));
+    }));
+    let buf;
+    let ext = '.cur';
+    if (Array.isArray(frames) && frames.length > 1) {
+      // Several frames (from a GIF): an animated .ani cursor.
+      buf = buildAni(frames.map((f) => ({ images: toImages(f.images || []), delayMs: f.delayMs })));
+      ext = '.ani';
+    } else {
+      const list = Array.isArray(frames) && frames.length === 1 ? frames[0].images : images;
+      if (!Array.isArray(list) || !list.length) throw new Error('No image data.');
+      buf = buildCur(toImages(list));
+    }
+    if (!cursors.ROLE_IDS.includes(role)) role = 'Arrow';
     const item = library.addBuffer(buf, {
-      kind: 'cursor', ext: '.cur', name: String(name || 'AI cursor').slice(0, 80), source: prompt ? 'ai' : 'import', prompt, role: role || 'Arrow',
+      kind: 'cursor', ext, name: String(name || 'AI cursor').slice(0, 80), source: prompt ? 'ai' : 'import', prompt, role,
     });
     broadcastState();
     return item;
@@ -366,15 +593,29 @@ function registerIpc() {
 
   // ---- Settings ----
   handle('settings:update', (section, patch) => {
-    const allowedSections = ['appearance', 'general', 'slideshow', 'schedule', 'ai', 'static'];
+    const allowedSections = ['appearance', 'general', 'slideshow', 'schedule', 'ai', 'static', 'windows'];
     if (!allowedSections.includes(section)) throw new Error('That setting cannot be changed here.');
-    settings.update(section, patch || {});
+    patch = patch || {};
+    if (section === 'windows') patch = { lockScreenSync: Boolean(patch.lockScreenSync) };
+    // Slideshow and Day & night would fight over the wallpaper, so only one
+    // can be on. Turning one on turns the other off (the UI says so).
+    let turnedOff = null;
+    if (section === 'slideshow' && patch.enabled && settings.get().schedule.enabled) {
+      settings.update('schedule', { enabled: false });
+      turnedOff = 'schedule';
+    }
+    if (section === 'schedule' && patch.enabled && settings.get().slideshow.enabled) {
+      settings.update('slideshow', { enabled: false });
+      turnedOff = 'slideshow';
+    }
+    settings.update(section, patch);
     if (section === 'appearance') applyAppTheme();
     if (section === 'general' && 'launchAtLogin' in (patch || {})) {
       app.setLoginItemSettings({ openAtLogin: Boolean(patch.launchAtLogin), args: ['--hidden'] });
     }
     if (section === 'slideshow' || section === 'schedule') automation.reset();
     broadcastState();
+    return { turnedOff };
   });
   handle('automation:nextSlide', () => automation.nextSlide());
 
@@ -398,6 +639,7 @@ function registerIpc() {
       reference = { data: Buffer.from(opts.reference.data), mimeType };
       if (reference.data.length > 20 * 1024 * 1024) throw new Error('The reference image is too large (max 20 MB).');
     }
+    if (opts.role && !cursors.ROLE_IDS.includes(opts.role)) opts.role = undefined;
     const result = await providers.generateImage({
       provider,
       apiKey: secrets.get(provider),
@@ -410,10 +652,24 @@ function registerIpc() {
     });
     const id = `ai-${Date.now()}`;
     aiResults.set(id, { ...result, prompt, kind: opts.kind });
+    // Remember the last 20 prompts so they can be reused with one click.
+    if (!opts.skipHistory) {
+      const entry = {
+        kind: opts.kind === 'cursor' ? 'cursor' : 'wallpaper',
+        templateId: String(opts.templateId || ''),
+        subject: String(opts.subject || '').slice(0, 200),
+        prompt: opts.prompt ? String(opts.prompt).slice(0, 4000) : '',
+        at: Date.now(),
+      };
+      const same = (h) => h.kind === entry.kind && h.templateId === entry.templateId && h.subject === entry.subject && h.prompt === entry.prompt;
+      settings.update('ai', { history: [entry, ...(settings.get().ai.history || []).filter((h) => !same(h))].slice(0, 20) });
+      broadcastState();
+    }
     // Only keep the latest few results in memory.
     while (aiResults.size > 6) aiResults.delete(aiResults.keys().next().value);
     return { id, prompt, revisedPrompt: result.revisedPrompt, dataUrl: `data:${result.mimeType};base64,${result.data.toString('base64')}` };
   });
+  handle('ai:clearHistory', () => { settings.update('ai', { history: [] }); broadcastState(); });
   handle('ai:saveWallpaper', async ({ id, name, apply }) => {
     const r = aiResults.get(String(id));
     if (!r) throw new Error('That image is no longer available. Please generate it again.');
@@ -436,7 +692,8 @@ app.whenReady().then(async () => {
   settings = new SettingsStore(dataDir);
   library = new Library(dataDir, ASSETS);
   secrets = new SecretStore(dataDir, safeStorage);
-  live = new LiveWallpaperManager({ getSettings: () => settings.get(), onStateChange: () => broadcastState() });
+  setupLiveSession(() => settings.get());
+  live = new LiveWallpaperManager({ getSettings: () => settings.get(), getPlan: livePlan, onStateChange: () => broadcastState(), log });
   automation = new Automation({
     getSettings: () => settings.get(),
     updateSettings: (section, patch) => settings.update(section, patch),
@@ -452,12 +709,14 @@ app.whenReady().then(async () => {
   createMainWindow();
   createTray();
 
-  // Bring back the live wallpaper that was running last time.
+  // Bring back the live wallpapers that were running last time. Without
+  // "restore", start with still pictures only.
   const s = settings.get();
-  if (s.general.restoreOnStart && s.live.currentItemId) {
-    const item = library.get(s.live.currentItemId);
-    if (item) live.start(item).catch((e) => log(`restore live: ${e.message}`));
+  if (!s.general.restoreOnStart) {
+    settings.update('live', { currentItemId: null });
+    settings.set('displays', Object.fromEntries(Object.entries(s.displays).filter(([, v]) => !v.live)));
   }
+  live.sync().catch((e) => log(`restore live: ${e.message}`));
   automation.start();
 });
 
@@ -465,7 +724,8 @@ app.on('before-quit', () => {
   quitting = true;
   automation?.stop();
   // Close live windows and repaint the normal wallpaper so nothing is left behind.
-  live?.stop();
+  live?.shutdown();
+  mediaHelper.dispose();
   settings?.saveNow();
 });
 

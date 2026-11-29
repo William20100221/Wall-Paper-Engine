@@ -27,7 +27,19 @@ const DEFAULTS = Object.freeze({
     motion: 'drift', // for still images and GIFs: none | drift | zoom | breathe
     fps: 30, // frame cap for animated scenes
     pauseOnFullscreen: true,
+    pauseOnMaximized: false, // also pause when an app is maximised on that monitor
     pauseOnBattery: true,
+    mouseEffects: false, // wallpapers move gently with the mouse (parallax)
+    allowWebInternet: false, // web wallpapers are offline unless the user allows it
+    hostMode: 'auto', // how live windows join the desktop: auto | classic | modern
+  },
+  // Per-monitor choices: { "<display id>": { itemId, live } }. Monitors not
+  // listed show the main wallpaper (static.currentItemId / live.currentItemId).
+  displays: {},
+  windows: {
+    accentMode: 'off', // off | auto (follow the wallpaper) | manual
+    accentColor: '#5b5bd6',
+    lockScreenSync: false, // also put new still wallpapers on the lock screen
   },
   slideshow: { enabled: false, itemIds: [], intervalMinutes: 30, shuffle: true, lastIndex: -1 },
   schedule: {
@@ -46,6 +58,7 @@ const DEFAULTS = Object.freeze({
     compatibleBaseUrl: '',
     compatibleModel: '',
     quality: 'medium',
+    history: [], // last 20 prompts: { kind, templateId, subject, prompt, at }
   },
   onboarded: false,
 });
@@ -90,6 +103,14 @@ class SettingsStore {
     this.data[section] = current && typeof current === 'object' && !Array.isArray(current)
       ? { ...current, ...patch }
       : patch;
+    this.scheduleSave();
+    return this.data;
+  }
+
+  /** Replaces a whole section (used when keys must be removed). */
+  set(section, value) {
+    if (!(section in DEFAULTS)) throw new Error(`Unknown settings section: ${section}`);
+    this.data[section] = value;
     this.scheduleSave();
     return this.data;
   }

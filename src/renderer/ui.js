@@ -198,12 +198,18 @@
         v.addEventListener('mouseenter', () => v.play().catch(() => {}));
         v.addEventListener('mouseleave', () => v.pause());
       }
+      // Say so when this PC can't decode the video (often HEVC / H.265).
+      v.addEventListener('error', () => {
+        if (v.parentElement && !v.parentElement.querySelector('.media-error')) {
+          v.after(h('div', { class: 'media-error', title: 'Convert it to MP4 (H.264) or WebM to use it' }, DW.icon('alert'), 'Can\'t play this video format'));
+        }
+      });
       return v;
     }
     if (item.kind === 'web') {
       return h('iframe', { src: item.url, sandbox: 'allow-scripts', tabindex: '-1', loading: 'lazy', title: item.name });
     }
-    if (item.kind === 'cursor') return h('img', { src: item.url, alt: item.name, draggable: false });
+    if (item.kind === 'cursor') return h('img', { src: item.previewUrl || item.url, alt: item.name, draggable: false });
     return h('img', { src: item.url, alt: item.name, loading: 'lazy', draggable: false });
   }
 

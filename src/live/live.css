@@ -1,11 +1,17 @@
 /* Driftwall - Copyright (c) 2026 William (William20100221). MIT License. */
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: none; }
-#stage, #stage > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-#stage video, #stage img { object-fit: cover; }
+#stage, #stage .layer, #stage .layer > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+#stage { overflow: hidden; }
+#stage video, #stage img, #stage .freeze { object-fit: cover; }
 #stage[data-fit="contain"] video, #stage[data-fit="contain"] img { object-fit: contain; }
 #stage[data-fit="stretch"] video, #stage[data-fit="stretch"] img { object-fit: fill; }
 #stage canvas { display: block; }
 #stage .freeze { z-index: 2; }
+
+/* Mouse parallax: the whole wallpaper is a little larger than the screen and
+   slides gently opposite to the mouse, like looking through a window. */
+#stage .layer { transition: transform 0.6s cubic-bezier(.2,.7,.2,1); will-change: transform; }
+#stage.parallax .layer { transform: scale(1.06) translate(calc(var(--px, 0) * -4%), calc(var(--py, 0) * -4%)); }
 
 /* Gentle motion effects for still images and GIFs. */
 .motion-drift { animation: drift 60s ease-in-out infinite alternate; }

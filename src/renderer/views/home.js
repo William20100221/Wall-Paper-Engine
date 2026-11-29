@@ -56,12 +56,34 @@
     return h('div', null,
       h('div', { class: 'page-head' },
         h('div', null, h('h1', null, greeting), h('p', null, 'Make Windows feel like yours: wallpapers, live scenes and cursors.'))),
+      live.error ? h('div', { class: 'banner error', style: { marginBottom: '16px' } }, DW.icon('alert'), h('span', null, live.error)) : null,
       h('div', { class: 'hero' },
         h('div', null, h('div', { class: 'monitor' }, screen), controls),
-        h('div', { class: 'stack' }, quick, playbackCard(state))),
+        h('div', { class: 'stack' }, quick, (state.displays || []).length > 1 ? monitorsCard(state) : null, playbackCard(state))),
       h('div', { class: 'section-title' }, h('h2', null, 'Recently added'),
         h('button', { class: 'btn ghost sm', onclick: () => DW.go('wallpapers') }, 'See all', DW.icon('chevron'))),
       h('div', { class: 'strip' }, recent.map((i) => DW.mediaCard(i, state))));
+  }
+
+  /** What each monitor shows, with a way back to the main wallpaper. */
+  function monitorsCard(state) {
+    return h('div', { class: 'card' },
+      h('div', { class: 'card-pad', style: { paddingBottom: '6px' } },
+        h('h3', null, 'Your monitors'),
+        h('p', { class: 'subtle' }, 'Open a wallpaper and choose "Show on" to give a monitor its own.'),
+        h('div', { style: { marginTop: '10px' } }, DW.monitorMap(state))),
+      h('div', { class: 'list' }, state.displays.map((d) => {
+        const item = d.itemId ? DW.item(d.itemId) : null;
+        return DW.listRow({
+          icon: 'monitor',
+          title: `Monitor ${d.number}${d.primary ? ' (main)' : ''}`,
+          desc: `${d.resolution} · ${item ? item.name : 'Not set by Driftwall'}${d.custom ? ' · its own wallpaper' : ''}`,
+          control: d.custom ? h('button', {
+            class: 'btn sm', title: 'Show the same wallpaper as the other monitors',
+            onclick: (e) => DW.run(() => DW.api.wallpaper.clearDisplay(d.id), { button: e.currentTarget, success: 'Back to the main wallpaper' }),
+          }, 'Use main') : null,
+        });
+      })));
   }
 
   /** Live wallpaper playback options. */
@@ -82,6 +104,10 @@
         DW.listRow({
           icon: 'maximize', title: 'Pause during full-screen apps', desc: 'Games and movies get all the power',
           control: DW.toggle(lv.pauseOnFullscreen, (v) => set({ pauseOnFullscreen: v }), 'Pause during full-screen apps'),
+        }),
+        DW.listRow({
+          icon: 'cursor', title: 'Move with the mouse', desc: 'A gentle 3D parallax effect',
+          control: DW.toggle(lv.mouseEffects, (v) => set({ mouseEffects: v }), 'Move with the mouse'),
         }),
         DW.listRow({
           icon: 'battery', title: 'Pause on battery', desc: 'Saves battery on laptops',

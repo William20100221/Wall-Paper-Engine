@@ -141,6 +141,23 @@ const CURSOR_RULES = [
   'Bold, simple silhouette with a clear dark outline so it stays readable at 32x32 pixels on both light and dark backgrounds.',
   'No text, no shadow on the ground, no extra objects.',
 ];
+const TIP_RULE = CURSOR_RULES[2];
+
+/**
+ * What each pointer should look like, used when the AI makes a matching set.
+ * `centred` pointers click in their middle (text beam, busy spinner...).
+ */
+const CURSOR_ROLES = {
+  Arrow: { subject: 'a classic arrow pointer' },
+  Hand: { subject: 'a pointing hand cursor with the index finger pointing straight up', tip: 'The tip of the index finger is the active point, at the very top of the shape.' },
+  IBeam: { subject: 'a text-select I-beam cursor (a tall thin capital I shape)', centred: true },
+  Wait: { subject: 'a round busy / loading spinner cursor', centred: true },
+  AppStarting: { subject: 'an arrow pointer with a small loading spinner next to it' },
+  Help: { subject: 'an arrow pointer with a small question mark next to it' },
+  No: { subject: 'an "unavailable" cursor: a circle with a diagonal line through it', centred: true },
+  Crosshair: { subject: 'a thin precision crosshair cursor', centred: true },
+  SizeAll: { subject: 'a move cursor with four arrows pointing up, down, left and right', centred: true },
+};
 
 /**
  * Builds the final prompt we send to the AI.
@@ -151,12 +168,14 @@ const CURSOR_RULES = [
  * @param {string} [p.paletteId]
  * @param {string} [p.extra] any extra words the user typed
  * @param {'none'|'style'|'subject'|'edit'} [p.referenceMode] how to use an uploaded image
+ * @param {string} [p.role] for cursors: which pointer (Arrow, Hand, IBeam...)
  * @returns {string}
  */
-function buildPrompt({ kind, templateId, subject, paletteId, extra, referenceMode = 'none' }) {
+function buildPrompt({ kind, templateId, subject, paletteId, extra, referenceMode = 'none', role }) {
   const list = kind === 'cursor' ? CURSOR_TEMPLATES : WALLPAPER_TEMPLATES;
   const template = list.find((t) => t.id === templateId) || list[0];
-  const cleanSubject = String(subject || '').trim() || template.defaultSubject;
+  const roleInfo = kind === 'cursor' && role ? CURSOR_ROLES[role] : null;
+  const cleanSubject = String(subject || '').trim() || (roleInfo ? roleInfo.subject : template.defaultSubject);
   const parts = [template.prompt.replace('{subject}', cleanSubject) + '.'];
 
   const palette = PALETTES.find((p) => p.id === paletteId);
@@ -167,8 +186,16 @@ function buildPrompt({ kind, templateId, subject, paletteId, extra, referenceMod
   if (referenceMode === 'subject') parts.push('Use the main subject of the attached reference image as the subject, redrawn in the style described above.');
   if (referenceMode === 'edit') parts.push('Edit the attached image: keep its overall composition and transform it into the style described above.');
 
-  parts.push(...(kind === 'cursor' ? CURSOR_RULES : WALLPAPER_RULES));
+  if (kind === 'cursor') {
+    // Pointers like the text beam click in their middle, so no "tip" rule.
+    let rules = CURSOR_RULES;
+    if (roleInfo && roleInfo.centred) rules = CURSOR_RULES.map((r) => (r === TIP_RULE ? 'The shape is perfectly centred in the canvas; its centre is the active point.' : r));
+    else if (roleInfo && roleInfo.tip) rules = CURSOR_RULES.map((r) => (r === TIP_RULE ? roleInfo.tip : r));
+    parts.push(...rules);
+  } else {
+    parts.push(...WALLPAPER_RULES);
+  }
   return parts.join(' ');
 }
 
-module.exports = { WALLPAPER_TEMPLATES, CURSOR_TEMPLATES, PALETTES, WALLPAPER_RULES, CURSOR_RULES, buildPrompt };
+module.exports = { WALLPAPER_TEMPLATES, CURSOR_TEMPLATES, CURSOR_ROLES, PALETTES, WALLPAPER_RULES, CURSOR_RULES, buildPrompt };

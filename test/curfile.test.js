@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { buildCur, readCurHeader, looksLikeCursor } = require('../src/main/curfile');
+const { buildCur, readCurHeader, looksLikeCursor, buildAni, parseAni } = require('../src/main/curfile');
 
 function solid(size, alphaFn) {
   const rgba = new Uint8Array(size * size * 4);
@@ -58,3 +58,27 @@ test('recognises .ani files and rejects others', () => {
   assert.equal(looksLikeCursor(ani), 'ani');
   assert.equal(looksLikeCursor(Buffer.from('hello world!')), null);
 });
+
+test('builds an animated .ani that Windows and our parser understand', () => {
+  const frame = (v) => ({ images: [{ width: 32, height: 32, rgba: solid(32, () => v), hotspotX: 16, hotspotY: 16 }], delayMs: 50 });
+  const ani = buildAni([frame(255), frame(128), { ...frame(64), delayMs: 200 }]);
+  assert.equal(looksLikeCursor(ani), 'ani');
+  assert.equal(ani.readUInt32LE(4), ani.length - 8, 'RIFF size covers the whole file');
+  const parsed = parseAni(ani);
+  assert.equal(parsed.frames.length, 3);
+  assert.equal(parsed.steps, 3);
+  assert.deepEqual(parsed.rates, [3, 3, 12], '50 ms = 3 jiffies, 200 ms = 12 jiffies');
+  for (const f of parsed.frames) {
+    const head = readCurHeader(f);
+    assert.equal(head.type, 2);
+    assert.deepEqual([head.entries[0].hotspotX, head.entries[0].hotspotY], [16, 16]);
+  }
+  // anih: 36-byte header, frame count, AF_ICON flag
+  const anihAt = ani.indexOf(Buffer.from('anih'));
+  assert.equal(ani.readUInt32LE(anihAt + 4), 36);
+  assert.equal(ani.readUInt32LE(anihAt + 8 + 4), 3);
+  assert.equal(ani.readUInt32LE(anihAt + 8 + 32) & 1, 1);
+  assert.throws(() => buildAni([]));
+  assert.throws(() => parseAni(buildCur(frame(1).images)));
+});
+

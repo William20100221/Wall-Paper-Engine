@@ -2,8 +2,8 @@
  * Driftwall - Windows personalization app
  * Copyright (c) 2026 William (William20100221). Licensed under the MIT License.
  *
- * views/automation.js - slideshow, day & night wallpapers, and the Windows
- * light / dark mode switch.
+ * views/automation.js - slideshow, day & night wallpapers, the Windows
+ * light / dark mode switch, the accent colour and the lock screen.
  */
 (function () {
   'use strict';
@@ -48,10 +48,59 @@
       h('span', null, item ? item.name : placeholder));
   }
 
+  const ACCENT_PRESETS = ['#5b5bd6', '#0b84d8', '#0f9f6e', '#d97706', '#db2777', '#7c3aed', '#e11d48', '#475569'];
+
+  /** Accent colour, light/dark mode and lock screen in one card. */
+  function windowsCard(state) {
+    const w = state.settings.windows;
+    const setAccent = (mode, color, success) => DW.run(() => DW.api.theme.setAccent({ mode, color }), { success });
+    const picker = h('input', {
+      type: 'color', class: 'color-input', value: w.accentColor, 'aria-label': 'Pick any accent colour',
+      onchange: (e) => setAccent('manual', e.target.value, 'Accent colour changed'),
+    });
+    return h('div', { class: 'card' },
+      h('div', { class: 'card-pad', style: { paddingBottom: '8px' } },
+        h('div', { class: 'card-head' }, h('div', null, h('h2', null, 'Windows colours'), h('p', null, 'Light or dark mode, the accent colour, and the lock screen.')))),
+      h('div', { class: 'list' },
+        DW.listRow({
+          icon: 'palette', title: 'Colour mode', desc: 'Switch Windows itself between light and dark, right now',
+          control: h('div', { class: 'row' },
+            h('button', { class: 'btn sm', onclick: (e) => DW.run(() => DW.api.theme.setWindows('light'), { button: e.currentTarget, success: 'Windows is now in light mode' }) }, DW.icon('sun'), 'Light'),
+            h('button', { class: 'btn sm', onclick: (e) => DW.run(() => DW.api.theme.setWindows('dark'), { button: e.currentTarget, success: 'Windows is now in dark mode' }) }, DW.icon('moon'), 'Dark')),
+        }),
+        DW.listRow({
+          icon: 'sparkles', title: h('span', null, 'Accent colour ', h('span', { class: 'badge' }, 'Experimental')),
+          desc: w.accentMode === 'auto' ? 'Follows your wallpaper: picked from its colours each time it changes'
+            : w.accentMode === 'manual' ? 'A colour you chose' : 'Driftwall leaves the accent colour alone',
+          control: DW.segmented([{ value: 'off', label: 'Off' }, { value: 'auto', label: 'From wallpaper' }, { value: 'manual', label: 'Choose' }],
+            w.accentMode, (v) => setAccent(v, w.accentColor, v === 'auto' ? 'Accent colour now follows your wallpaper' : v === 'manual' ? 'Accent colour changed' : null)),
+        }),
+        w.accentMode === 'manual' ? h('div', { class: 'list-row' },
+          h('div', { class: 'accent-swatches', style: { flexWrap: 'wrap' } },
+            ACCENT_PRESETS.map((c) => h('button', {
+              class: w.accentColor.toLowerCase() === c ? 'selected' : '', title: c, 'aria-label': `Accent ${c}`,
+              style: { background: c, color: c }, onclick: () => setAccent('manual', c, 'Accent colour changed'),
+            })),
+            picker)) : null,
+        w.accentMode === 'auto' ? h('div', { class: 'list-row' },
+          h('span', { class: 'swatch-dot', style: { background: w.accentColor } }), h('span', { class: 'subtle' }, `Current accent: ${w.accentColor}`)) : null,
+        DW.listRow({
+          icon: 'monitor', title: 'Use new pictures on the lock screen too',
+          desc: 'Every still picture you set as the wallpaper also appears when your PC is locked',
+          control: DW.toggle(w.lockScreenSync, (v) => DW.run(() => DW.api.settings.update('windows', { lockScreenSync: v })), 'Lock screen follows wallpaper'),
+        })));
+  }
+
   function render(state) {
     const ss = state.settings.slideshow;
     const sc = state.settings.schedule;
-    const upd = (section, patch) => DW.run(() => DW.api.settings.update(section, patch));
+    const upd = (section, patch) => DW.run(async () => {
+      const res = await DW.api.settings.update(section, patch);
+      // Only one of the two can change the wallpaper at a time.
+      if (res && res.turnedOff === 'schedule') DW.toast('Day & night was turned off: only one of the two can change your wallpaper.', 'info');
+      if (res && res.turnedOff === 'slideshow') DW.toast('The slideshow was turned off: only one of the two can change your wallpaper.', 'info');
+      return res;
+    });
 
     const slideItems = ss.itemIds.map((id) => DW.item(id)).filter(Boolean);
     const slideshow = h('div', { class: 'card' },
@@ -92,17 +141,11 @@
           control: DW.toggle(sc.switchTheme, (v) => upd('schedule', { switchTheme: v }), 'Switch Windows theme'),
         })));
 
-    const themeCard = h('div', { class: 'card card-pad' },
-      h('div', { class: 'card-head' }, h('div', null, h('h2', null, 'Windows colour mode'), h('p', null, 'Switch Windows itself between light and dark, right now.'))),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn', onclick: (e) => DW.run(() => DW.api.theme.setWindows('light'), { button: e.currentTarget, success: 'Windows is now in light mode' }) }, DW.icon('sun'), 'Light mode'),
-        h('button', { class: 'btn', onclick: (e) => DW.run(() => DW.api.theme.setWindows('dark'), { button: e.currentTarget, success: 'Windows is now in dark mode' }) }, DW.icon('moon'), 'Dark mode')));
-
     return h('div', null,
       h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Automation'), h('p', null, 'Let your desktop change on its own. Driftwall keeps running in the tray to do this.'))),
       h('div', { class: 'grid-2' }, slideshow, daynight),
-      h('div', { style: { marginTop: '16px' } }, themeCard),
-      ss.enabled && sc.enabled ? h('p', { class: 'subtle', style: { marginTop: '14px' } }, 'Both are on: day & night switches at its set times, and the slideshow keeps rotating in between.') : null);
+      h('p', { class: 'subtle', style: { marginTop: '10px' } }, 'Slideshow and Day & night both change the wallpaper on every monitor, so only one can be on at a time.'),
+      h('div', { style: { marginTop: '16px' } }, windowsCard(state)));
   }
 
   function timeInput(value, onchange) {

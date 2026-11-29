@@ -37,9 +37,11 @@
     document.querySelector('.content')?.scrollTo(0, 0);
   };
   DW.item = (id) => DW.state.library.items.find((i) => i.id === id) || null;
-  /** The item showing on the desktop right now (live first, then static). */
+  /** The item showing on the main monitor right now (live first, then static). */
   DW.currentItem = () => {
     const s = DW.state;
+    const main = (s.displays || []).find((d) => d.primary);
+    if (main && main.itemId) return DW.item(main.itemId);
     if (s.live.running && s.live.item) return DW.item(s.live.item.id) || s.live.item;
     const id = s.settings.static.currentItemId;
     return id ? DW.item(id) : null;
@@ -106,7 +108,7 @@
   }
 
   function pauseReasonText(r) {
-    return { fullscreen: 'full-screen app', battery: 'on battery', locked: 'screen locked' }[r] || r;
+    return { fullscreen: 'full-screen app', maximized: 'app maximised', battery: 'on battery', locked: 'screen locked' }[r] || r;
   }
   DW.pauseReasonText = pauseReasonText;
 
@@ -131,7 +133,12 @@
   }
 
   /** Called when the main process reports a change. */
+  let lastLiveError = null;
   function onState(state) {
+    // A live wallpaper that can't play (for example an unsupported video)
+    // explains itself once, instead of silently showing black.
+    if (state.live.error && state.live.error !== lastLiveError) DW.toast(state.live.error, 'error');
+    lastLiveError = state.live.error;
     DW.state = state;
     applyTheme();
     renderSidebar();

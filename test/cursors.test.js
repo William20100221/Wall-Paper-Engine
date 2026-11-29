@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { guessRole, parseInstallInf, ROLE_IDS } = require('../src/main/cursors');
-const { parseQueryOutput } = require('../src/main/native/registry');
+const { encodeValue, decodeValue, subKeyOf, TYPES } = require('../src/main/native/registry');
 
 test('guesses pointer roles from common file names', () => {
   const cases = {
@@ -52,11 +52,23 @@ test('the built-in cursor packs map every file to a role', () => {
   }
 });
 
-test('parses reg.exe query output', () => {
-  const out = '\r\nHKEY_CURRENT_USER\\Control Panel\\Cursors\r\n    (Default)    REG_SZ    Windows Default\r\n    Arrow    REG_EXPAND_SZ    %SystemRoot%\\cursors\\aero_arrow.cur\r\n    IBeam    REG_EXPAND_SZ    \r\n    CursorBaseSize    REG_DWORD    0x20\r\n';
-  const v = parseQueryOutput(out);
-  assert.equal(v[''].data, 'Windows Default');
-  assert.equal(v.Arrow.data, '%SystemRoot%\\cursors\\aero_arrow.cur');
-  assert.equal(v.IBeam.data, '');
-  assert.equal(v.CursorBaseSize.data, 32);
+test('registry values round-trip, including non-English paths', () => {
+  const path1 = 'C:\\Users\\李雷\\AppData\\Roaming\\Driftwall\\library\\cursors\\é.cur';
+  const sz = encodeValue('REG_EXPAND_SZ', path1);
+  assert.equal(sz.length, (path1.length + 1) * 2, 'UTF-16 with a closing zero');
+  assert.deepEqual(decodeValue(TYPES.REG_EXPAND_SZ, sz), { type: 'REG_EXPAND_SZ', data: path1 });
+  assert.deepEqual(decodeValue(TYPES.REG_DWORD, encodeValue('REG_DWORD', 48)), { type: 'REG_DWORD', data: 48 });
+  assert.equal(encodeValue('REG_DWORD', 0xffffffff).readUInt32LE(0), 0xffffffff);
+  const bin = decodeValue(TYPES.REG_BINARY, encodeValue('REG_BINARY', Buffer.from([1, 2, 3])));
+  assert.deepEqual([...bin.data], [1, 2, 3]);
+  assert.equal(subKeyOf('HKCU\\Control Panel\\Cursors'), 'Control Panel\\Cursors');
+  assert.throws(() => subKeyOf('HKLM\\SOFTWARE\\Microsoft'), /HKEY_CURRENT_USER/);
+});
+
+test('the link hand clicks at its finger tip; centred pointers click in the middle', () => {
+  const { ROLES } = require('../src/main/cursors');
+  const by = Object.fromEntries(ROLES.map((r) => [r.id, r.hotspot]));
+  assert.equal(by.Hand, 'top-tip');
+  assert.equal(by.IBeam, 'center');
+  assert.equal(by.Arrow, 'top-left');
 });

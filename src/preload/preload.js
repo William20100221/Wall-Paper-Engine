@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('driftwall', {
     return () => ipcRenderer.removeListener('state:changed', listener);
   },
   openDataFolder: () => call('app:openDataFolder'),
+  openLog: () => call('app:openLog'),
   openExternal: (url) => call('app:openExternal', url),
   /** Real file path of a File from drag & drop or <input type=file>. */
   pathForFile: (file) => webUtils.getPathForFile(file),
@@ -40,11 +41,14 @@ contextBridge.exposeInMainWorld('driftwall', {
   },
   wallpaper: {
     apply: (id, opts) => call('wallpaper:apply', id, opts),
+    clearDisplay: (displayId) => call('wallpaper:clearDisplay', displayId),
     setFit: (fit) => call('wallpaper:setFit', fit),
+    setLockScreen: (id) => call('wallpaper:setLockScreen', id),
   },
   live: {
     stop: () => call('live:stop'),
     pause: (paused) => call('live:pause', paused),
+    restart: () => call('live:restart'),
     setOptions: (patch) => call('live:options', patch),
   },
   cursors: {
@@ -59,6 +63,7 @@ contextBridge.exposeInMainWorld('driftwall', {
   theme: {
     setWindows: (mode) => call('theme:setWindows', mode),
     getWindows: () => call('theme:getWindows'),
+    setAccent: (opts) => call('windows:setAccent', opts),
   },
   settings: {
     update: (section, patch) => call('settings:update', section, patch),
@@ -71,5 +76,6 @@ contextBridge.exposeInMainWorld('driftwall', {
     buildPrompt: (opts) => call('ai:buildPrompt', opts),
     generate: (opts) => call('ai:generate', opts),
     saveWallpaper: (opts) => call('ai:saveWallpaper', opts),
+    clearHistory: () => call('ai:clearHistory'),
   },
 });

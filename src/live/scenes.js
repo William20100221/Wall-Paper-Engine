@@ -43,7 +43,7 @@
           p: i * 1.7,
         }));
         return {
-          draw(ctx, t) {
+          draw(ctx, t, pointer) {
             const g = ctx.createLinearGradient(0, 0, 0, h);
             g.addColorStop(0, '#070816');
             g.addColorStop(1, '#0d1028');
@@ -57,6 +57,16 @@
               const rg = ctx.createRadialGradient(x, y, 0, x, y, b.r);
               rg.addColorStop(0, hexA(b.c, 0.55));
               rg.addColorStop(1, hexA(b.c, 0));
+              ctx.fillStyle = rg;
+              ctx.fillRect(0, 0, w, h);
+            }
+            if (pointer && pointer.active) {
+              // A soft glow that follows the mouse.
+              const px = pointer.x * w;
+              const py = pointer.y * h;
+              const rg = ctx.createRadialGradient(px, py, 0, px, py, Math.max(w, h) * 0.28);
+              rg.addColorStop(0, 'rgba(165,180,252,0.22)');
+              rg.addColorStop(1, 'rgba(165,180,252,0)');
               ctx.fillStyle = rg;
               ctx.fillRect(0, 0, w, h);
             }
@@ -77,10 +87,13 @@
         }));
         let last = 0;
         return {
-          draw(ctx, t) {
+          draw(ctx, t, pointer) {
             const dt = Math.min(0.1, t - last || 0.016);
             last = t;
-            const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.7);
+            // With mouse effects on, you "steer" towards the pointer.
+            const cx = w / 2 + (pointer && pointer.active ? (pointer.x - 0.5) * w * 0.3 : 0);
+            const cy = h / 2 + (pointer && pointer.active ? (pointer.y - 0.5) * h * 0.3 : 0);
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.7);
             g.addColorStop(0, '#141432');
             g.addColorStop(1, '#03030a');
             ctx.fillStyle = g;
@@ -89,8 +102,8 @@
             for (const s of stars) {
               s.z -= dt * 0.04;
               if (s.z <= 0.02) { s.z = 1; s.x = Math.random() * 2 - 1; s.y = Math.random() * 2 - 1; }
-              const px = w / 2 + (s.x / s.z) * f * 0.5;
-              const py = h / 2 + (s.y / s.z) * f * 0.5;
+              const px = cx + (s.x / s.z) * f * 0.5;
+              const py = cy + (s.y / s.z) * f * 0.5;
               if (px < 0 || py < 0 || px > w || py > h) continue;
               const size = (1 - s.z) * 2.2 + 0.3;
               const a = (1 - s.z) * (0.75 + 0.25 * Math.sin(t * 2 + s.tw));
@@ -117,17 +130,19 @@
           { c: '#4f46e5', y: 0.86, a: 0.03, k: 3.4, s: 0.06 },
         ];
         return {
-          draw(ctx, t) {
+          draw(ctx, t, pointer) {
             const g = ctx.createLinearGradient(0, 0, 0, h);
             g.addColorStop(0, '#fdf2f8');
             g.addColorStop(1, '#e0e7ff');
             ctx.fillStyle = g;
             ctx.fillRect(0, 0, w, h);
-            for (const L of layers) {
+            layers.forEach((L, depth) => {
+              // Nearer waves move more with the mouse (parallax).
+              const shift = pointer && pointer.active ? (pointer.x - 0.5) * 0.04 * (depth + 1) : 0;
               ctx.beginPath();
               ctx.moveTo(0, h);
               for (let x = 0; x <= w; x += 8) {
-                const u = x / w;
+                const u = x / w + shift;
                 const y = h * (L.y + L.a * Math.sin(u * L.k * Math.PI * 2 + t * L.s * 4) + L.a * 0.5 * Math.sin(u * L.k * 5 - t * L.s * 3));
                 ctx.lineTo(x, y);
               }
@@ -135,7 +150,7 @@
               ctx.closePath();
               ctx.fillStyle = hexA(L.c, 0.55);
               ctx.fill();
-            }
+            });
           },
         };
       },
@@ -154,9 +169,11 @@
         }));
         let last = 0;
         return {
-          draw(ctx, t) {
+          draw(ctx, t, pointer) {
             const dt = Math.min(0.1, t - last || 0.016);
             last = t;
+            const ox = pointer && pointer.active ? (pointer.x - 0.5) : 0;
+            const oy = pointer && pointer.active ? (pointer.y - 0.5) : 0;
             const g = ctx.createLinearGradient(0, 0, w, h);
             g.addColorStop(0, '#1a0b16');
             g.addColorStop(1, '#2a1208');
@@ -169,13 +186,16 @@
               d.x += Math.sin(t * 0.3 + d.p) * 0.15;
               if (d.y < -d.r) { d.y = h + d.r; d.x = Math.random() * w; }
               const a = 0.18 + 0.1 * Math.sin(t + d.p);
-              const rg = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r);
+              // Big (near) lights move more with the mouse than small (far) ones.
+              const x = d.x - ox * d.r * 1.2;
+              const y = d.y - oy * d.r * 1.2;
+              const rg = ctx.createRadialGradient(x, y, 0, x, y, d.r);
               rg.addColorStop(0, hexA(d.c, a));
               rg.addColorStop(0.7, hexA(d.c, a * 0.6));
               rg.addColorStop(1, hexA(d.c, 0));
               ctx.fillStyle = rg;
               ctx.beginPath();
-              ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+              ctx.arc(x, y, d.r, 0, Math.PI * 2);
               ctx.fill();
             }
             ctx.globalCompositeOperation = 'source-over';
@@ -194,7 +214,8 @@
    * Runs a scene on a canvas until stop() is called.
    * @param {HTMLCanvasElement} canvas
    * @param {string} id scene id
-   * @param {{fps?: number}} opts
+   * @param {{fps?: number, previewScale?: number}} opts
+   * @returns {{setPaused, setFps, setPointer, stop}}
    */
   function runScene(canvas, id, opts = {}) {
     const def = scenes[id] || scenes.aurora;
@@ -205,6 +226,9 @@
     let lastFrame = 0;
     let clock = 0; // scene time, which stops while paused
     let lastNow = performance.now();
+    // Mouse position (0..1), eased so scenes glide instead of jumping.
+    const pointer = { x: 0.5, y: 0.5, active: false };
+    const target = { x: 0.5, y: 0.5 };
     const fps = () => Math.max(5, Math.min(60, opts.fps || 30));
 
     function resize() {
@@ -226,8 +250,12 @@
       clock += Math.min(delta, 0.25);
       if (now - lastFrame < 1000 / fps() - 2) return;
       lastFrame = now;
+      if (pointer.active) {
+        pointer.x += (target.x - pointer.x) * 0.12;
+        pointer.y += (target.y - pointer.y) * 0.12;
+      }
       resize();
-      instance.draw(ctx, clock);
+      instance.draw(ctx, clock, pointer);
     }
 
     resize();
@@ -236,6 +264,14 @@
     return {
       setPaused(p) { paused = Boolean(p); },
       setFps(v) { opts.fps = v; },
+      /** x, y: 0..1 across the screen, or null to turn mouse effects off. */
+      setPointer(x, y) {
+        if (x === null || x === undefined) { pointer.active = false; return; }
+        if (!pointer.active) { pointer.x = x; pointer.y = y; }
+        pointer.active = true;
+        target.x = x;
+        target.y = y;
+      },
       stop() { cancelAnimationFrame(raf); },
     };
   }

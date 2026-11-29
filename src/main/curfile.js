@@ -120,8 +120,87 @@ function looksLikeCursor(buf) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Animated cursors (.ani)
+//
+// An .ani file is a RIFF container ("ACON") holding:
+//   anih  - a 36-byte header (frame count, default speed...)
+//   rate  - optional: how long each frame shows, in "jiffies" (1/60 second)
+//   LIST fram - one "icon" chunk per frame, each a complete .cur file
+// ---------------------------------------------------------------------------
+
+function riffChunk(id, data) {
+  const head = Buffer.alloc(8);
+  head.write(id, 0, 'ascii');
+  head.writeUInt32LE(data.length, 4);
+  return data.length % 2 ? Buffer.concat([head, data, Buffer.alloc(1)]) : Buffer.concat([head, data]);
+}
+
+/**
+ * Builds an animated .ani cursor.
+ * @param {{images: CursorImage[], delayMs: number}[]} frames
+ * @returns {Buffer}
+ */
+function buildAni(frames) {
+  if (!frames.length) throw new Error('An animated cursor needs at least one frame.');
+  if (frames.length > 256) throw new Error('Too many frames (max 256).');
+  const jiffies = frames.map((f) => Math.max(1, Math.round((Number(f.delayMs) || 100) / (1000 / 60))));
+  const anih = Buffer.alloc(36);
+  anih.writeUInt32LE(36, 0); // header size
+  anih.writeUInt32LE(frames.length, 4); // frames
+  anih.writeUInt32LE(frames.length, 8); // steps
+  anih.writeUInt32LE(jiffies[0], 28); // default display rate
+  anih.writeUInt32LE(1, 32); // AF_ICON: frames are icon/cursor data
+  const rate = Buffer.alloc(4 * frames.length);
+  jiffies.forEach((j, i) => rate.writeUInt32LE(j, i * 4));
+  const icons = frames.map((f) => riffChunk('icon', buildCur(f.images)));
+  const list = Buffer.concat([Buffer.from('fram', 'ascii'), ...icons]);
+  const body = Buffer.concat([Buffer.from('ACON', 'ascii'), riffChunk('anih', anih), riffChunk('rate', rate), riffChunk('LIST', list)]);
+  const head = Buffer.alloc(8);
+  head.write('RIFF', 0, 'ascii');
+  head.writeUInt32LE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+
+/**
+ * Reads an .ani file.
+ * @returns {{frames: Buffer[], rates: number[], steps: number}} frames are .cur/.ico files
+ */
+function parseAni(buf) {
+  if (looksLikeCursor(buf) !== 'ani') throw new Error('Not an animated cursor.');
+  const frames = [];
+  let rates = [];
+  let defaultRate = 6;
+  let steps = 0;
+  const walk = (start, end) => {
+    let o = start;
+    while (o + 8 <= end) {
+      const id = buf.toString('ascii', o, o + 4);
+      const size = buf.readUInt32LE(o + 4);
+      const dataStart = o + 8;
+      const dataEnd = Math.min(end, dataStart + size);
+      if (id === 'anih' && size >= 36) {
+        steps = buf.readUInt32LE(dataStart + 8);
+        defaultRate = buf.readUInt32LE(dataStart + 28) || defaultRate;
+      } else if (id === 'rate') {
+        rates = [];
+        for (let i = dataStart; i + 4 <= dataEnd; i += 4) rates.push(buf.readUInt32LE(i));
+      } else if (id === 'LIST' && buf.toString('ascii', dataStart, dataStart + 4) === 'fram') {
+        walk(dataStart + 4, dataEnd);
+      } else if (id === 'icon') {
+        frames.push(buf.subarray(dataStart, dataEnd));
+      }
+      o = dataStart + size + (size % 2);
+    }
+  };
+  walk(12, Math.min(buf.length, 8 + buf.readUInt32LE(4)));
+  if (!frames.length) throw new Error('This animated cursor has no frames.');
+  if (!rates.length) rates = frames.map(() => defaultRate);
+  return { frames, rates, steps: steps || frames.length };
+}
+
 function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
 
-module.exports = { buildCur, readCurHeader, looksLikeCursor };
+module.exports = { buildCur, readCurHeader, looksLikeCursor, buildAni, parseAni };
