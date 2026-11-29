@@ -17,7 +17,12 @@ if errorlevel 1 (
 
 call npm install || goto :fail
 call npm test || goto :fail
-call npm run build || goto :fail
+rem ARM64 PCs (for example Snapdragon laptops) get a native ARM64 build.
+if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
+  call npm run build:arm64 || goto :fail
+) else (
+  call npm run build || goto :fail
+)
 echo.
 echo Done! Opening the release folder...
 start "" "%~dp0release"
