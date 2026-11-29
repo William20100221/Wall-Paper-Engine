@@ -1,0 +1,60 @@
+// Driftwall - Copyright (c) 2026 William (William20100221). MIT License.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { buildCur, readCurHeader, looksLikeCursor } = require('../src/main/curfile');
+
+function solid(size, alphaFn) {
+  const rgba = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4;
+    rgba.set([255, 0, 0, alphaFn(x, y)], i);
+  }
+  return rgba;
+}
+
+test('builds a multi-size .cur with hotspots', () => {
+  const buf = buildCur([
+    { width: 32, height: 32, rgba: solid(32, () => 255), hotspotX: 0, hotspotY: 0 },
+    { width: 256, height: 256, rgba: solid(256, () => 255), hotspotX: 128, hotspotY: 255 },
+  ]);
+  const head = readCurHeader(buf);
+  assert.equal(head.type, 2);
+  assert.equal(head.count, 2);
+  assert.deepEqual([head.entries[0].width, head.entries[0].hotspotX, head.entries[0].hotspotY], [32, 0, 0]);
+  assert.deepEqual([head.entries[1].width, head.entries[1].hotspotX, head.entries[1].hotspotY], [256, 128, 255]);
+  // First image data starts right after the directory and has a BITMAPINFOHEADER
+  assert.equal(head.entries[0].offset, 6 + 32);
+  assert.equal(buf.readUInt32LE(head.entries[0].offset), 40);
+  assert.equal(buf.readInt32LE(head.entries[0].offset + 8), 64); // doubled height
+  assert.equal(head.entries[1].offset, head.entries[0].offset + head.entries[0].size);
+  assert.equal(looksLikeCursor(buf), 'cur');
+});
+
+test('stores pixels bottom-up as BGRA and builds the transparency mask', () => {
+  // top-left pixel transparent, everything else opaque red
+  const rgba = solid(32, (x, y) => (x === 0 && y === 0 ? 0 : 255));
+  const buf = buildCur([{ width: 32, height: 32, rgba, hotspotX: 0, hotspotY: 0 }]);
+  const off = readCurHeader(buf).entries[0].offset + 40;
+  // last stored row (index 31) is the image's top row
+  const topLeft = off + 31 * 32 * 4;
+  assert.deepEqual([...buf.subarray(topLeft, topLeft + 4)], [0, 0, 255, 0]);
+  assert.deepEqual([...buf.subarray(off, off + 4)], [0, 0, 255, 255]);
+  const maskOff = off + 32 * 32 * 4;
+  assert.equal(buf[maskOff + 31 * 4] & 0x80, 0x80); // top row is the last mask row
+  assert.equal(buf[maskOff] & 0x80, 0);
+});
+
+test('rejects bad input', () => {
+  assert.throws(() => buildCur([]));
+  assert.throws(() => buildCur([{ width: 300, height: 300, rgba: new Uint8Array(300 * 300 * 4), hotspotX: 0, hotspotY: 0 }]));
+  assert.throws(() => buildCur([{ width: 4, height: 4, rgba: new Uint8Array(3), hotspotX: 0, hotspotY: 0 }]));
+});
+
+test('recognises .ani files and rejects others', () => {
+  const ani = Buffer.alloc(16);
+  ani.write('RIFF', 0, 'ascii');
+  ani.write('ACON', 8, 'ascii');
+  assert.equal(looksLikeCursor(ani), 'ani');
+  assert.equal(looksLikeCursor(Buffer.from('hello world!')), null);
+});

@@ -1,0 +1,34 @@
+; Driftwall Midnight cursor scheme - made with Driftwall
+; Copyright (c) 2026 William (William20100221). MIT License.
+[Version]
+signature="$CHICAGO$"
+
+[DefaultInstall]
+CopyFiles = Scheme.Cur
+AddReg    = Scheme.Reg
+
+[DestinationDirs]
+Scheme.Cur = 10,"%CUR_DIR%"
+
+[Scheme.Reg]
+HKCU,"Control Panel\Cursors\Schemes","%SCHEME_NAME%",,"%10%\%CUR_DIR%\arrow.cur,%10%\%CUR_DIR%\help.cur,%10%\%CUR_DIR%\working.cur,%10%\%CUR_DIR%\busy.cur,%10%\%CUR_DIR%\precision.cur,%10%\%CUR_DIR%\text.cur,,%10%\%CUR_DIR%\unavailable.cur,%10%\%CUR_DIR%\vert.cur,%10%\%CUR_DIR%\horz.cur,%10%\%CUR_DIR%\dgn1.cur,%10%\%CUR_DIR%\dgn2.cur,%10%\%CUR_DIR%\move.cur,%10%\%CUR_DIR%\uparrow.cur,%10%\%CUR_DIR%\link.cur"
+
+[Scheme.Cur]
+arrow.cur
+help.cur
+working.cur
+busy.cur
+precision.cur
+text.cur
+unavailable.cur
+vert.cur
+horz.cur
+dgn1.cur
+dgn2.cur
+move.cur
+uparrow.cur
+link.cur
+
+[Strings]
+CUR_DIR     = "Cursors\Driftwall Midnight"
+SCHEME_NAME = "Driftwall Midnight"

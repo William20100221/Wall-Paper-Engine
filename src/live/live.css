@@ -1,0 +1,17 @@
+/* Driftwall - Copyright (c) 2026 William (William20100221). MIT License. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: none; }
+#stage, #stage > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+#stage video, #stage img { object-fit: cover; }
+#stage[data-fit="contain"] video, #stage[data-fit="contain"] img { object-fit: contain; }
+#stage[data-fit="stretch"] video, #stage[data-fit="stretch"] img { object-fit: fill; }
+#stage canvas { display: block; }
+#stage .freeze { z-index: 2; }
+
+/* Gentle motion effects for still images and GIFs. */
+.motion-drift { animation: drift 60s ease-in-out infinite alternate; }
+.motion-zoom { animation: zoom 40s ease-in-out infinite alternate; }
+.motion-breathe { animation: breathe 12s ease-in-out infinite alternate; }
+.paused .motion-drift, .paused .motion-zoom, .paused .motion-breathe { animation-play-state: paused; }
+@keyframes drift { from { transform: scale(1.12) translate(-3%, -2%); } to { transform: scale(1.12) translate(3%, 2%); } }
+@keyframes zoom { from { transform: scale(1); } to { transform: scale(1.18); } }
+@keyframes breathe { from { transform: scale(1); filter: brightness(1); } to { transform: scale(1.04); filter: brightness(1.06); } }

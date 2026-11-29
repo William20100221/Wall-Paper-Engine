@@ -1,0 +1,110 @@
+/*
+ * Driftwall - Windows personalization app
+ * Copyright (c) 2026 William (William20100221). Licensed under the MIT License.
+ *
+ * settings.js - a tiny JSON settings store.
+ *
+ * Settings live in %APPDATA%\Driftwall\settings.json. Writes go to a temporary
+ * file first and are then renamed into place, so a crash can never leave a
+ * half-written file. API keys are NOT stored here (see secrets.js).
+ */
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULTS = Object.freeze({
+  version: 1,
+  appearance: { theme: 'system', accent: 'indigo' }, // theme: system | light | dark
+  general: { launchAtLogin: false, startMinimized: true, closeToTray: true, restoreOnStart: true },
+  static: { currentItemId: null, fit: 'fill' },
+  live: {
+    currentItemId: null,
+    muted: true,
+    volume: 0.5,
+    speed: 1,
+    fit: 'cover', // cover | contain | stretch
+    motion: 'drift', // for still images and GIFs: none | drift | zoom | breathe
+    fps: 30, // frame cap for animated scenes
+    pauseOnFullscreen: true,
+    pauseOnBattery: true,
+  },
+  slideshow: { enabled: false, itemIds: [], intervalMinutes: 30, shuffle: true, lastIndex: -1 },
+  schedule: {
+    enabled: false,
+    dayItemId: null,
+    nightItemId: null,
+    dayStart: '07:00',
+    nightStart: '19:00',
+    switchTheme: true, // also flip Windows between light and dark mode
+  },
+  cursors: { activeSetId: null, size: 32, backup: null },
+  ai: {
+    provider: 'openai', // openai | gemini | compatible
+    openaiModel: 'gpt-image-1',
+    geminiModel: 'gemini-2.5-flash-image',
+    compatibleBaseUrl: '',
+    compatibleModel: '',
+    quality: 'medium',
+  },
+  onboarded: false,
+});
+
+/** Deep-merges saved values over defaults, so new settings get sane values. */
+function mergeDefaults(defaults, saved) {
+  if (Array.isArray(defaults)) return Array.isArray(saved) ? saved : [...defaults];
+  if (defaults === null || typeof defaults !== 'object') return saved === undefined ? defaults : saved;
+  const out = {};
+  const src = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  for (const key of Object.keys(defaults)) out[key] = mergeDefaults(defaults[key], src[key]);
+  // Keep unknown keys too (e.g. written by a newer version).
+  for (const key of Object.keys(src)) if (!(key in out)) out[key] = src[key];
+  return out;
+}
+
+class SettingsStore {
+  constructor(dir) {
+    this.file = path.join(dir, 'settings.json');
+    fs.mkdirSync(dir, { recursive: true });
+    let saved = {};
+    try {
+      saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    } catch {
+      saved = {}; // first run or unreadable file: start fresh
+    }
+    this.data = mergeDefaults(DEFAULTS, saved);
+    this.saveTimer = null;
+  }
+
+  get() {
+    return this.data;
+  }
+
+  /**
+   * Updates one section, e.g. update('live', { muted: false }).
+   * Returns the whole settings object.
+   */
+  update(section, patch) {
+    if (!(section in DEFAULTS)) throw new Error(`Unknown settings section: ${section}`);
+    const current = this.data[section];
+    this.data[section] = current && typeof current === 'object' && !Array.isArray(current)
+      ? { ...current, ...patch }
+      : patch;
+    this.scheduleSave();
+    return this.data;
+  }
+
+  scheduleSave() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.saveNow(), 150);
+  }
+
+  saveNow() {
+    clearTimeout(this.saveTimer);
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    fs.renameSync(tmp, this.file);
+  }
+}
+
+module.exports = { SettingsStore, DEFAULTS, mergeDefaults };

@@ -1,0 +1,71 @@
+{
+  "name": "driftwall",
+  "productName": "Driftwall",
+  "version": "0.1.0",
+  "description": "Driftwall - personalize Windows with static and live wallpapers, custom cursors and optional AI-generated designs.",
+  "main": "src/main/main.js",
+  "author": "William (William20100221)",
+  "license": "MIT",
+  "private": true,
+  "homepage": "https://github.com/William20100221/Wall-Paper-Engine",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "build": "electron-builder --win --x64",
+    "build:dir": "electron-builder --win --x64 --dir"
+  },
+  "dependencies": {
+    "koffi": "2.16.4"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.17.0",
+    "resedit": "3.1.1"
+  },
+  "build": {
+    "appId": "io.github.william20100221.driftwall",
+    "productName": "Driftwall",
+    "copyright": "Copyright (c) 2026 William (William20100221)",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "LICENSE",
+      "package.json",
+      "!node_modules/koffi/src/**",
+      "!node_modules/koffi/doc/**",
+      "!node_modules/koffi/vendor/**",
+      "!node_modules/koffi/build/koffi/{darwin_arm64,darwin_x64,freebsd_arm64,freebsd_ia32,freebsd_x64,linux_arm64,linux_armhf,linux_ia32,linux_loong64,linux_riscv64d,linux_x64,musl_arm64,musl_x64,openbsd_ia32,openbsd_x64,win32_arm64,win32_ia32}/**"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "license": "LICENSE"
+    },
+    "afterPack": "scripts/after-pack.js"
+  }
+}

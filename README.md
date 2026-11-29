@@ -1,2 +1,108 @@
-# Wall-Paper-Engine
-Wall paper engine for windows
+<p align="center">
+  <img src="assets/icon.png" width="96" alt="Driftwall icon">
+</p>
+
+<h1 align="center">Driftwall</h1>
+
+<p align="center">
+  Make Windows feel like yours: still and live wallpapers, custom cursors,<br>
+  and an optional AI studio that paints both from a short description.
+</p>
+
+<p align="center">
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-5b5bd6">
+  <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0f9f6e">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-8b5cf6">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="860" alt="Driftwall home screen">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/wallpapers-dark.png" width="280" alt="Wallpaper library in dark mode">
+  <img src="docs/screenshots/cursors.png" width="280" alt="Cursor sets">
+  <img src="docs/screenshots/ai-studio-dark.png" width="280" alt="AI Studio">
+</p>
+
+---
+
+## What it does
+
+| | |
+|---|---|
+| **Wallpapers** | Set any picture as your desktop background with Fill / Fit / Stretch / Center / Tile / Span. |
+| **Live wallpapers** | Play videos (MP4, WebM...), GIFs, web pages, or the four built-in animated scenes *behind your desktop icons*. Still pictures can play as live wallpapers with a slow drift, zoom or breathe effect. Works on every monitor. |
+| **Smart pausing** | Live wallpapers pause by themselves during full-screen games and movies, on battery, and when the PC is locked, so they never slow you down. |
+| **Cursors** | Apply whole cursor sets (all 17 Windows pointers), import packs (folder, `.cur`, `.ani` or `install.inf`), edit each pointer, change the pointer size, and restore your original cursors with one click. |
+| **Cursor maker** | Turn any picture into a crisp multi-size `.cur`: it removes a plain background, crops, finds the tip of the arrow, and lets you click to set the exact click point. |
+| **AI Studio** | Bring your own API key (OpenAI, Google Gemini or any OpenAI-compatible service). Pick one of 14 ready-made style templates, type a few words, optionally add a reference picture, and get a wallpaper or a cursor. You can see and edit the full prompt. |
+| **Automation** | Slideshow (every 5 minutes to every day, shuffle or in order), day & night wallpapers, and automatic Windows light / dark mode switching. |
+| **Tray app** | Keeps running quietly in the system tray, can start with Windows and brings your live wallpaper back after a restart. |
+
+It ships with 6 original wallpapers, 4 animated scenes and 2 cursor sets (Midnight and Snow), all generated from code in this repo.
+
+## Get started (no coding needed)
+
+**Option A: ready-made app**
+1. Download `Driftwall-0.1.0-win.zip` from the [Releases page](https://github.com/William20100221/Wall-Paper-Engine/releases).
+2. Right-click the zip, choose **Extract All**, open the folder and double-click **Driftwall.exe**.
+3. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway** (the app is not code-signed yet).
+
+**Option B: run from this folder**
+- Double-click **`run.cmd`**. The first time it installs Node.js and the app's packages, then starts Driftwall.
+- Double-click **`build.cmd`** to make your own installer and zip in the `release` folder.
+- Double-click **`update.cmd`** to download the newest code from GitHub (this replaces local changes).
+
+## Using AI Studio safely
+
+- You need your own key: [OpenAI](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/app/apikey). Images cost money on your own account, so check the provider's pricing.
+- Your key is **encrypted with Windows (DPAPI)** and saved in `%APPDATA%\Driftwall\secrets.json`, outside this project, so it can never be committed to Git. Only the last 4 characters are ever shown in the app.
+- The key is only sent to the provider you picked, from the app's background process, never from the web page.
+
+## How it works (for the curious)
+
+```
+src/
+  main/            the "back end" (Node.js, runs with Windows access)
+    main.js        window, tray icon, and every action the UI can ask for
+    wallpaper.js   still wallpapers via SystemParametersInfo
+    live.js        live wallpaper windows, auto-pause, Explorer restart recovery
+    native/
+      win32.js        bindings to user32.dll (via koffi, no C++ compiler needed)
+      desktop-host.js puts a window behind the desktop icons (WorkerW technique, incl. Windows 11 24H2)
+      registry.js     per-user registry access through reg.exe (no admin rights)
+    cursors.js     Windows pointer roles, apply / restore / size, install.inf parsing
+    curfile.js     writes .cur files from pixels
+    automation.js  slideshow and day & night
+    theme.js       Windows light / dark mode
+    ai/prompts.js  the prompt templates and the rules added to every prompt
+    ai/providers.js OpenAI, Gemini and OpenAI-compatible image APIs
+    library.js, settings.js, secrets.js   your files, settings and encrypted keys
+  preload/         the small, safe bridge between the UI and the back end
+  renderer/        the user interface (plain HTML/CSS/JS, no build step)
+  live/            the page that plays inside each live wallpaper window + animated scenes
+assets/            icon, sample wallpapers, built-in cursor sets
+scripts/           asset generator and build hook
+test/              unit tests (run with: npm test)
+```
+
+Driftwall only changes per-user settings (`HKEY_CURRENT_USER`), never needs administrator rights, and keeps a backup of your original cursors.
+
+## Developing
+
+```bash
+npm install
+npm start        # run the app
+npm test         # 23 unit tests
+npm run build    # Windows installer + zip in ./release
+python scripts/generate_assets.py   # re-draw the built-in artwork (needs pillow + numpy)
+```
+
+Known limitations and planned work are tracked in [Issues](https://github.com/William20100221/Wall-Paper-Engine/issues).
+
+## License
+
+Copyright © 2026 William ([William20100221](https://github.com/William20100221)). Released under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for third-party software and trademarks.
+
+Driftwall is an independent project and is not affiliated with Microsoft, Valve / Wallpaper Engine, Lively Wallpaper, OpenAI or Google.

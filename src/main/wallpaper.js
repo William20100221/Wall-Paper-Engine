@@ -1,0 +1,73 @@
+/*
+ * Driftwall - Windows personalization app
+ * Copyright (c) 2026 William (William20100221). Licensed under the MIT License.
+ *
+ * wallpaper.js - static (still image) desktop wallpapers.
+ *
+ * Windows reads the "fit" mode from two registry values and then reloads the
+ * wallpaper when we call SystemParametersInfo(SPI_SETDESKWALLPAPER).
+ */
+'use strict';
+
+const path = require('node:path');
+const win32 = require('./native/win32');
+const registry = require('./native/registry');
+
+const DESKTOP_KEY = 'HKCU\\Control Panel\\Desktop';
+
+/** Fit modes shown in the UI, mapped to the registry values Windows expects. */
+const FIT_MODES = {
+  fill: { style: '10', tile: '0' },
+  fit: { style: '6', tile: '0' },
+  stretch: { style: '2', tile: '0' },
+  center: { style: '0', tile: '0' },
+  tile: { style: '0', tile: '1' },
+  span: { style: '22', tile: '0' }, // stretches one image across all monitors
+};
+
+/** Image types Windows can use directly as a desktop background. */
+const STATIC_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.bmp', '.webp', '.jfif'];
+
+function isStaticImage(file) {
+  return STATIC_EXTENSIONS.includes(path.extname(file).toLowerCase());
+}
+
+/**
+ * Sets a still image as the Windows wallpaper.
+ * @param {string} file absolute path to the image
+ * @param {keyof FIT_MODES} fit how the image should be scaled
+ */
+async function setStaticWallpaper(file, fit = 'fill') {
+  if (!win32.available) throw new Error('Setting the wallpaper only works on Windows.');
+  const mode = FIT_MODES[fit] || FIT_MODES.fill;
+  await registry.setValue(DESKTOP_KEY, 'WallpaperStyle', 'REG_SZ', mode.style);
+  await registry.setValue(DESKTOP_KEY, 'TileWallpaper', 'REG_SZ', mode.tile);
+  const { SPI_SETDESKWALLPAPER, SPIF_UPDATEINIFILE, SPIF_SENDCHANGE } = win32.C;
+  const ok = win32.SystemParametersInfoStrW(
+    SPI_SETDESKWALLPAPER, 0, path.resolve(file), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
+  );
+  if (!ok) throw new Error('Windows refused to set that image as the wallpaper.');
+}
+
+/** Path of the wallpaper Windows is showing right now ('' if unknown). */
+function getCurrentWallpaper() {
+  if (!win32.available) return '';
+  try {
+    return win32.getCurrentWallpaper();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Asks Windows to repaint the desktop with the current wallpaper. Used after a
+ * live wallpaper closes so no frozen video frame is left behind.
+ */
+function refreshDesktop() {
+  if (!win32.available) return;
+  const current = getCurrentWallpaper();
+  const { SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE } = win32.C;
+  win32.SystemParametersInfoStrW(SPI_SETDESKWALLPAPER, 0, current, SPIF_SENDCHANGE);
+}
+
+module.exports = { FIT_MODES, STATIC_EXTENSIONS, isStaticImage, setStaticWallpaper, getCurrentWallpaper, refreshDesktop };
