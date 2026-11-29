@@ -236,7 +236,7 @@ class LiveWallpaperManager {
       // Web wallpapers can't open pop-ups or navigate the wallpaper window away.
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       win.webContents.on('will-navigate', (e) => e.preventDefault());
-      win.webContents.on('render-process-gone', (_e, details) => this.onCrash(display.id, details));
+      win.webContents.on('render-process-gone', (_e, details) => this.onCrash(display.id, details, win));
       await win.loadFile(path.join(__dirname, '..', 'live', 'live.html'));
       win.webContents.send('live:command', { type: 'load', item, options: this.playbackOptions() });
 
@@ -277,10 +277,13 @@ class LiveWallpaperManager {
   }
 
   /** A wallpaper page crashed: bring it back, unless it keeps crashing. */
-  onCrash(displayId, details) {
+  onCrash(displayId, details, win) {
     if (details && details.reason === 'clean-exit') return;
-    this.log(`live window crashed on display ${displayId}: ${details && details.reason}`);
     const entry = this.windows.get(displayId);
+    // A window that was already replaced (a new wallpaper on that monitor) is
+    // not a crash of the one showing now: leave the new window alone.
+    if (win && (!entry || entry.win !== win)) return;
+    this.log(`live window crashed on display ${displayId}: ${details && details.reason}`);
     if (entry && !entry.win.isDestroyed()) entry.win.destroy();
     this.windows.delete(displayId);
     const now = Date.now();
