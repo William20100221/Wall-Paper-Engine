@@ -47,7 +47,11 @@ app.setAppUserModelId('io.github.william20100221.driftwall');
 app.setName(APP_NAME);
 
 // Only one copy of Driftwall should run; a second launch focuses the first.
-if (!app.requestSingleInstanceLock()) {
+// app.quit() only takes effect once Electron is ready, so the second copy must
+// also skip its own startup below: otherwise it would start live wallpapers
+// and automation, then close them again on the way out (see app.whenReady).
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) {
   app.quit();
 }
 
@@ -688,6 +692,7 @@ function registerIpc() {
 app.on('second-instance', showMainWindow);
 
 app.whenReady().then(async () => {
+  if (!isFirstInstance) return; // quitting: the first copy has been asked to show itself
   const dataDir = app.getPath('userData');
   settings = new SettingsStore(dataDir);
   library = new Library(dataDir, ASSETS);
