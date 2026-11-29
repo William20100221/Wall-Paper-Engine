@@ -153,7 +153,9 @@ async function restoreScheme(scheme) {
     await registry.setValue(CURSORS_KEY, id, 'REG_EXPAND_SZ', scheme[id] || '');
   }
   await registry.setDefault(CURSORS_KEY, 'REG_SZ', scheme[''] || '');
-  if (scheme.CursorBaseSize) await registry.setValue(CURSORS_KEY, 'CursorBaseSize', 'REG_DWORD', scheme.CursorBaseSize);
+  // No size in the backup means the user never changed it: that is 32, the
+  // normal size. Skipping it would keep a size Driftwall set (say 96).
+  await registry.setValue(CURSORS_KEY, 'CursorBaseSize', 'REG_DWORD', scheme.CursorBaseSize || 32);
   reloadCursors();
 }
 
