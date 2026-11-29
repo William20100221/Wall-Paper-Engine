@@ -133,12 +133,16 @@ class Library {
       if (fs.existsSync(indexFile)) return JSON.parse(fs.readFileSync(indexFile, 'utf8'));
       const ani = parseAni(fs.readFileSync(file));
       fs.mkdirSync(dir, { recursive: true });
-      const frames = ani.frames.slice(0, 64).map((buf, i) => {
+      const files = ani.frames.slice(0, 64).map((buf, i) => {
         const f = path.join(dir, `${i}.cur`);
         fs.writeFileSync(f, buf);
         return f;
       });
-      const delays = frames.map((_, i) => Math.round((ani.rates[i] || ani.rates[0] || 6) * (1000 / 60)));
+      // Play the steps in the file's own order (a "seq" chunk can reuse frames).
+      let steps = ani.sequence.map((frame, step) => ({ frame, step })).filter(({ frame }) => frame < files.length).slice(0, 128);
+      if (!steps.length) steps = files.map((_, frame) => ({ frame, step: frame }));
+      const frames = steps.map(({ frame }) => files[frame]);
+      const delays = steps.map(({ step }) => Math.round(ani.rates[step] * (1000 / 60)));
       const info = { first: frames[0], frames, delays };
       fs.writeFileSync(indexFile, JSON.stringify(info));
       return info;

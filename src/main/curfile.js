@@ -125,7 +125,8 @@ function looksLikeCursor(buf) {
 //
 // An .ani file is a RIFF container ("ACON") holding:
 //   anih  - a 36-byte header (frame count, default speed...)
-//   rate  - optional: how long each frame shows, in "jiffies" (1/60 second)
+//   rate  - optional: how long each step shows, in "jiffies" (1/60 second)
+//   seq   - optional: which frame each step shows (packs reuse frames this way)
 //   LIST fram - one "icon" chunk per frame, each a complete .cur file
 // ---------------------------------------------------------------------------
 
@@ -164,12 +165,15 @@ function buildAni(frames) {
 
 /**
  * Reads an .ani file.
- * @returns {{frames: Buffer[], rates: number[], steps: number}} frames are .cur/.ico files
+ * @returns {{frames: Buffer[], rates: number[], steps: number, sequence: number[]}}
+ *   frames are .cur/.ico files; sequence[i] is the frame shown at step i and
+ *   rates[i] how long that step lasts (in jiffies)
  */
 function parseAni(buf) {
   if (looksLikeCursor(buf) !== 'ani') throw new Error('Not an animated cursor.');
   const frames = [];
   let rates = [];
+  let seq = [];
   let defaultRate = 6;
   let steps = 0;
   const walk = (start, end) => {
@@ -185,6 +189,9 @@ function parseAni(buf) {
       } else if (id === 'rate') {
         rates = [];
         for (let i = dataStart; i + 4 <= dataEnd; i += 4) rates.push(buf.readUInt32LE(i));
+      } else if (id === 'seq ') {
+        seq = [];
+        for (let i = dataStart; i + 4 <= dataEnd; i += 4) seq.push(buf.readUInt32LE(i));
       } else if (id === 'LIST' && buf.toString('ascii', dataStart, dataStart + 4) === 'fram') {
         walk(dataStart + 4, dataEnd);
       } else if (id === 'icon') {
@@ -195,8 +202,10 @@ function parseAni(buf) {
   };
   walk(12, Math.min(buf.length, 8 + buf.readUInt32LE(4)));
   if (!frames.length) throw new Error('This animated cursor has no frames.');
-  if (!rates.length) rates = frames.map(() => defaultRate);
-  return { frames, rates, steps: steps || frames.length };
+  const valid = seq.filter((i) => i < frames.length);
+  const sequence = valid.length ? valid : frames.map((_, i) => i);
+  rates = sequence.map((_, i) => rates[i] || rates[0] || defaultRate);
+  return { frames, rates, steps: steps || sequence.length, sequence };
 }
 
 function clamp(v, lo, hi) {
