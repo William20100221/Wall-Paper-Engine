@@ -68,6 +68,22 @@ test('automation: schedule applies the right wallpaper and theme once per period
   assert.deepEqual(themes, ['light', 'dark']);
 });
 
+test('automation: "next wallpaper" works with the slideshow off and never switches it on', async () => {
+  const settings = { schedule: { enabled: false }, slideshow: { enabled: false, itemIds: ['a', 'b'], intervalMinutes: 30, shuffle: false, lastIndex: 0 } };
+  const seenEnabled = [];
+  const a = new Automation({
+    getSettings: () => settings,
+    updateSettings: (section, patch) => { settings[section] = { ...settings[section], ...patch }; },
+    getItem: (id) => ({ id }),
+    applyItem: async (item) => seenEnabled.push([item.id, settings.slideshow.enabled]),
+    setTheme: async () => {},
+  });
+  await a.nextSlide();
+  assert.deepEqual(seenEnabled, [['b', false]]);
+  assert.equal(settings.slideshow.enabled, false);
+  assert.equal(settings.slideshow.lastIndex, 1);
+});
+
 test('secrets: keys are encrypted at rest and only a hint is exposed', () => {
   const dir = tmp();
   const fake = {

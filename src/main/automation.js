@@ -80,7 +80,12 @@ class Automation {
     this.tick().catch((e) => this.log(`automation: ${e.message}`));
   }
 
-  async tick(now = new Date()) {
+  /**
+   * @param {Date} [now]
+   * @param {{forceSlide?: boolean}} [opts] forceSlide: show the next slideshow
+   *   wallpaper now, even if the slideshow is off or not due yet
+   */
+  async tick(now = new Date(), { forceSlide = false } = {}) {
     const s = this.getSettings();
 
     if (s.schedule.enabled) {
@@ -95,8 +100,8 @@ class Automation {
       }
     }
 
-    if (s.slideshow.enabled && s.slideshow.itemIds.length) {
-      const due = now.getTime() - this.lastSlideAt >= Math.max(1, s.slideshow.intervalMinutes) * 60 * 1000;
+    if ((s.slideshow.enabled || forceSlide) && s.slideshow.itemIds.length) {
+      const due = forceSlide || now.getTime() - this.lastSlideAt >= Math.max(1, s.slideshow.intervalMinutes) * 60 * 1000;
       if (due) {
         const ids = s.slideshow.itemIds;
         const idx = nextSlideIndex(ids.length, s.slideshow.lastIndex, s.slideshow.shuffle);
@@ -110,16 +115,10 @@ class Automation {
 
   /** Jumps to the next slideshow wallpaper right now (tray menu / button). */
   async nextSlide() {
-    this.lastSlideAt = 0;
-    const s = this.getSettings();
-    if (!s.slideshow.itemIds.length) return;
-    const wasEnabled = s.slideshow.enabled;
-    if (!wasEnabled) s.slideshow.enabled = true; // temporarily, for this one tick
-    try {
-      await this.tick();
-    } finally {
-      if (!wasEnabled) s.slideshow.enabled = false;
-    }
+    if (!this.getSettings().slideshow.itemIds.length) return;
+    // The settings are never switched on "for a moment": that could be saved
+    // to disk or shown in the window while the wallpaper changes.
+    await this.tick(new Date(), { forceSlide: true });
   }
 }
 
