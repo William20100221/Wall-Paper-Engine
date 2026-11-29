@@ -92,3 +92,12 @@ test('missing key is reported before any request', async () => {
   await assert.rejects(generateImage({ provider: 'openai', apiKey: '', model: 'm', prompt: 'p', kind: 'wallpaper', fetchImpl: f }), /API key/);
   assert.equal(f.calls.length, 0);
 });
+
+test('openai: DALL·E 3 with a reference picture gets a clear message, not a 400', async () => {
+  const fetchImpl = fakeFetch(() => ({ status: 400, body: { error: { message: 'Invalid model' } } }));
+  await assert.rejects(
+    generateImage({ provider: 'openai', apiKey: 'sk-x', model: 'dall-e-3', prompt: 'a fox', kind: 'wallpaper', reference: { data: PNG, mimeType: 'image/png' }, fetchImpl }),
+    /DALL·E 3 can’t use a reference picture/,
+  );
+  assert.equal(fetchImpl.calls.length, 0, 'nothing is sent');
+});

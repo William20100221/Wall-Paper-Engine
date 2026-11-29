@@ -92,6 +92,10 @@ async function generateOpenAI({ apiKey, baseUrl, model, prompt, kind, reference,
   let res;
 
   if (reference) {
+    // The edits endpoint (the only one that takes a picture) doesn't accept DALL·E 3.
+    if (/^dall-e-3/i.test(model)) {
+      throw new AiError('DALL·E 3 can’t use a reference picture. Pick gpt-image-1 (or gpt-image-1-mini) in Settings > AI keys, or remove the picture.');
+    }
     const form = new FormData();
     form.append('model', model);
     form.append('prompt', prompt);
