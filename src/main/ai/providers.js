@@ -111,10 +111,6 @@ async function generateOpenAI({ apiKey, baseUrl, model, prompt, kind, reference,
   const headers = { Authorization: `Bearer ${apiKey}` };
   let res;
 
-  if (reference && /^dall-e/i.test(model)) {
-    throw new AiError(`${model} can't use a reference picture. Remove the picture, or choose gpt-image-1 in Settings > AI keys.`);
-  }
-
   if (reference) {
     // The edits endpoint (the only one that takes a picture) doesn't accept DALL·E 3.
     if (/^dall-e-3/i.test(model)) {

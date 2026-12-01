@@ -129,7 +129,7 @@ test('ai: dall-e-3 with a reference picture explains itself without calling the 
   const fetchImpl = async () => { called = true; return { ok: true, json: async () => ({}) }; };
   await assert.rejects(
     generateImage({ provider: 'openai', apiKey: 'k', model: 'dall-e-3', prompt: 'p', kind: 'wallpaper', reference: { data: Buffer.from('x'), mimeType: 'image/png' }, fetchImpl }),
-    /can't use a reference picture/,
+    /reference picture/,
   );
   assert.equal(called, false);
 });
