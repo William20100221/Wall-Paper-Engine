@@ -82,3 +82,36 @@ test('builds an animated .ani that Windows and our parser understand', () => {
   assert.throws(() => parseAni(buildCur(frame(1).images)));
 });
 
+test('.ani files with a "seq" chunk play their frames in that order', () => {
+  const chunk = (id, data) => {
+    const head = Buffer.alloc(8);
+    head.write(id, 0, 'ascii');
+    head.writeUInt32LE(data.length, 4);
+    return Buffer.concat([head, data, Buffer.alloc(data.length % 2)]);
+  };
+  const u32s = (list) => { const b = Buffer.alloc(4 * list.length); list.forEach((v, i) => b.writeUInt32LE(v, i * 4)); return b; };
+  const frame = (v) => buildCur([{ width: 32, height: 32, rgba: solid(32, () => v), hotspotX: 0, hotspotY: 0 }]);
+  const anih = Buffer.alloc(36);
+  anih.writeUInt32LE(36, 0);
+  anih.writeUInt32LE(2, 4); // 2 frames
+  anih.writeUInt32LE(3, 8); // 3 steps
+  anih.writeUInt32LE(6, 28);
+  anih.writeUInt32LE(3, 32); // AF_ICON | AF_SEQUENCE
+  const body = Buffer.concat([
+    Buffer.from('ACON', 'ascii'),
+    chunk('anih', anih),
+    chunk('rate', u32s([6, 12, 3])),
+    chunk('seq ', u32s([1, 0, 1])),
+    chunk('LIST', Buffer.concat([Buffer.from('fram', 'ascii'), chunk('icon', frame(10)), chunk('icon', frame(200))])),
+  ]);
+  const head = Buffer.alloc(8);
+  head.write('RIFF', 0, 'ascii');
+  head.writeUInt32LE(body.length, 4);
+  const parsed = parseAni(Buffer.concat([head, body]));
+  assert.equal(parsed.frames.length, 2);
+  assert.equal(parsed.steps, 3);
+  assert.deepEqual(parsed.sequence, [1, 0, 1]);
+  assert.deepEqual(parsed.rates, [6, 12, 3], 'one rate per step');
+  // Without a seq chunk, every frame plays once, in order.
+  assert.deepEqual(parseAni(buildAni([{ images: [{ width: 32, height: 32, rgba: solid(32, () => 1), hotspotX: 0, hotspotY: 0 }], delayMs: 100 }])).sequence, [0]);
+});
