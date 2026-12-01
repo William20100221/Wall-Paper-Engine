@@ -16,6 +16,7 @@ const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const cursors = require('./cursors');
 const { looksLikeCursor, parseAni } = require('./curfile');
+const { readJsonFile } = require('./settings');
 
 const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.bmp', '.webp', '.jfif', '.avif'];
 /** Picture types Windows can't always use as a wallpaper; main.js converts them to JPEG first. */
@@ -44,6 +45,11 @@ function kindForFile(file) {
   return null;
 }
 
+/** Does this folder hold a cursor pack (cursor files or an install.inf)? */
+function isCursorFolder(dir) {
+  return fs.readdirSync(dir).some((f) => kindForFile(f) === 'cursor' || f.toLowerCase().endsWith('.inf'));
+}
+
 /** "my_cool-wallpaper.jpg" -> "My cool wallpaper" */
 function prettyName(file) {
   const base = path.basename(file, path.extname(file)).replace(/^\d+[\s._-]+/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -60,11 +66,7 @@ class Library {
     this.indexFile = path.join(dir, 'library.json');
     this.assetDir = assetDir;
     for (const sub of ['wallpapers', 'cursors', 'ai']) fs.mkdirSync(path.join(this.root, sub), { recursive: true });
-    try {
-      this.data = JSON.parse(fs.readFileSync(this.indexFile, 'utf8'));
-    } catch {
-      this.data = {};
-    }
+    this.data = readJsonFile(this.indexFile, {});
     this.data.items = Array.isArray(this.data.items) ? this.data.items : [];
     this.data.cursorSets = Array.isArray(this.data.cursorSets) ? this.data.cursorSets : [];
     this.data.builtinsVersion = this.data.builtinsVersion || 0;
@@ -133,12 +135,16 @@ class Library {
       if (fs.existsSync(indexFile)) return JSON.parse(fs.readFileSync(indexFile, 'utf8'));
       const ani = parseAni(fs.readFileSync(file));
       fs.mkdirSync(dir, { recursive: true });
-      const frames = ani.frames.slice(0, 64).map((buf, i) => {
+      const files = ani.frames.slice(0, 64).map((buf, i) => {
         const f = path.join(dir, `${i}.cur`);
         fs.writeFileSync(f, buf);
         return f;
       });
-      const delays = frames.map((_, i) => Math.round((ani.rates[i] || ani.rates[0] || 6) * (1000 / 60)));
+      // Play the steps in the file's own order (a "seq" chunk can reuse frames).
+      let steps = ani.sequence.map((frame, step) => ({ frame, step })).filter(({ frame }) => frame < files.length).slice(0, 128);
+      if (!steps.length) steps = files.map((_, frame) => ({ frame, step: frame }));
+      const frames = steps.map(({ frame }) => files[frame]);
+      const delays = steps.map(({ step }) => Math.round(ani.rates[step] * (1000 / 60)));
       const info = { first: frames[0], frames, delays };
       fs.writeFileSync(indexFile, JSON.stringify(info));
       return info;
@@ -192,19 +198,34 @@ class Library {
 
   /**
    * Imports many files at once (from the file picker or drag and drop).
-   * install.inf files are treated as complete cursor packs.
+   * install.inf files are treated as complete cursor packs. A folder is a
+   * cursor pack if it has cursor files (always, with `cursorFolders`);
+   * otherwise its pictures and videos are added.
    * @returns {{added: object[], sets: object[], errors: string[]}}
    */
-  importPaths(paths) {
+  importPaths(paths, { cursorFolders = false } = {}) {
     const added = [];
     const sets = [];
     const errors = [];
     for (const p of paths) {
       try {
         if (fs.statSync(p).isDirectory()) {
-          sets.push(this.importCursorFolder(p));
+          if (cursorFolders || isCursorFolder(p)) {
+            sets.push(this.importCursorFolder(p, { errors }));
+          } else {
+            // A folder of pictures or videos: add everything Driftwall can use.
+            const files = fs.readdirSync(p).filter((f) => { const k = kindForFile(f); return k && k !== 'cursor'; }).sort();
+            if (!files.length) throw new Error('That folder has no pictures, videos or cursors Driftwall can use.');
+            for (const f of files) {
+              try {
+                added.push(this.toPublic(this.addFile(path.join(p, f))));
+              } catch (err) {
+                errors.push(`${f}: ${err.message}`);
+              }
+            }
+          }
         } else if (path.extname(p).toLowerCase() === '.inf') {
-          sets.push(this.importCursorFolder(path.dirname(p), { infFile: p }));
+          sets.push(this.importCursorFolder(path.dirname(p), { infFile: p, errors }));
         } else {
           added.push(this.toPublic(this.addFile(p)));
         }
@@ -221,7 +242,7 @@ class Library {
    * an install.inf we use it to know which file is which pointer; otherwise
    * we guess from the file names.
    */
-  importCursorFolder(dir, { infFile, source = 'import' } = {}) {
+  importCursorFolder(dir, { infFile, source = 'import', errors = [] } = {}) {
     const entries = fs.readdirSync(dir);
     infFile = infFile || entries.filter((f) => f.toLowerCase().endsWith('.inf')).map((f) => path.join(dir, f))[0];
     let mapping = {};
@@ -248,12 +269,20 @@ class Library {
     }
     if (!Object.keys(files).length) throw new Error('No .cur or .ani files were found in that folder.');
     const roles = {};
+    const problems = [];
     for (const [role, file] of Object.entries(files)) {
       const roleLabel = (cursors.ROLES.find((r) => r.id === role) || {}).label || role;
-      const item = this.addFile(file, { source, name: `${name} - ${roleLabel}` });
-      item.role = role;
-      roles[role] = item.id;
+      // One damaged file should not stop the rest of the pack.
+      try {
+        const item = this.addFile(file, { source, name: `${name} - ${roleLabel}` });
+        item.role = role;
+        roles[role] = item.id;
+      } catch (err) {
+        problems.push(`${path.basename(file)}: ${err.message}`);
+      }
     }
+    if (!Object.keys(roles).length) throw new Error(problems[0] || 'No usable cursors were found in that folder.');
+    errors.push(...problems);
     const set = { id: crypto.randomUUID(), name, roles, source, addedAt: Date.now() };
     this.data.cursorSets.push(set);
     return set;

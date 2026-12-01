@@ -72,3 +72,26 @@ test('the link hand clicks at its finger tip; centred pointers click in the midd
   assert.equal(by.IBeam, 'center');
   assert.equal(by.Arrow, 'top-left');
 });
+
+test('restoring the backup puts the pointer size back to normal when the user never changed it', async () => {
+  // cursors.js with stand-ins for Windows: records every registry write.
+  const writes = [];
+  const win32 = require('../src/main/native/win32');
+  const registry = require('../src/main/native/registry');
+  const saved = { available: win32.available, SystemParametersInfoPtrW: win32.SystemParametersInfoPtrW, setValue: registry.setValue, setDefault: registry.setDefault };
+  win32.available = true;
+  win32.SystemParametersInfoPtrW = () => 1;
+  registry.setValue = async (_key, name, type, data) => { writes.push([name, type, data]); };
+  registry.setDefault = async (key, type, data) => registry.setValue(key, '', type, data);
+  try {
+    const { restoreScheme } = require('../src/main/cursors');
+    await restoreScheme({ '': 'Windows Default', Arrow: '%SystemRoot%\\cursors\\aero_arrow.cur' });
+    assert.deepStrictEqual(writes.find(([name]) => name === 'CursorBaseSize'), ['CursorBaseSize', 'REG_DWORD', 32]);
+    writes.length = 0;
+    await restoreScheme({ CursorBaseSize: 64 });
+    assert.deepStrictEqual(writes.find(([name]) => name === 'CursorBaseSize'), ['CursorBaseSize', 'REG_DWORD', 64]);
+  } finally {
+    Object.assign(win32, { available: saved.available, SystemParametersInfoPtrW: saved.SystemParametersInfoPtrW });
+    Object.assign(registry, { setValue: saved.setValue, setDefault: saved.setDefault });
+  }
+});

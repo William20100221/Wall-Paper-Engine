@@ -111,7 +111,8 @@ async function queryKey(key) {
   try {
     const nameBuf = Buffer.alloc(16384 * 2);
     const dataBuf = Buffer.alloc(64 * 1024);
-    for (let i = 0; ; i++) {
+    // A key never has this many values; the limit only guards against looping forever.
+    for (let i = 0; i < 16384; i++) {
       const nameLen = [16384];
       const dataLen = [dataBuf.length];
       const type = [0];

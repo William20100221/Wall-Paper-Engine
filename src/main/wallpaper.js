@@ -71,8 +71,7 @@ function refreshDesktop() {
   try {
     const monitors = desktopWallpaper.listMonitors();
     if (monitors.length > 1 && new Set(monitors.map((m) => m.wallpaper)).size > 1) {
-      desktopWallpaper.reapplyWallpapers(monitors);
-      return;
+      if (desktopWallpaper.reapplyWallpapers(monitors) > 0) return;
     }
   } catch { /* fall back to the classic call */ }
   const current = getCurrentWallpaper();

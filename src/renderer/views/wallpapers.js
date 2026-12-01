@@ -73,8 +73,10 @@
           onclick: (e) => { e.stopPropagation(); DW.run(() => DW.api.library.update(item.id, { favorite: !item.favorite })); },
         }, DW.icon('heart')) : null,
         h('button', {
-          class: 'glass-btn', title: 'Set as wallpaper',
-          onclick: (e) => { e.stopPropagation(); apply(item, {}, e.currentTarget); },
+          class: 'glass-btn', title: 'Set as wallpaper on every monitor',
+          // Always the whole desktop: a monitor picked earlier in the details
+          // panel isn't visible here, so it must not be used silently.
+          onclick: (e) => { e.stopPropagation(); apply(item, { display: null }, e.currentTarget); },
         }, DW.icon('check'), 'Apply')));
     const card = h('article', {
       class: 'media-card', tabindex: '0', 'aria-label': `${item.name}, ${DW.kindLabel(item)}`,

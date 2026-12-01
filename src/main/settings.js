@@ -51,6 +51,19 @@ const DEFAULTS = Object.freeze({
     switchTheme: true, // also flip Windows between light and dark mode
   },
   cursors: { activeSetId: null, size: 32, backup: null },
+  // Google Calendar on the desktop. The sign-in and client secret are not
+  // stored here: they are encrypted in calendar-secrets.json (see secrets.js).
+  calendar: {
+    clientId: '', // the "Desktop app" client from Google Cloud (not a secret)
+    account: '', // the Google account that is signed in, shown in the app
+    showOnDesktop: true,
+    position: 'top-right', // top-right | top-left | bottom-right | bottom-left
+    displays: 'primary', // primary | all
+    daysAhead: 7,
+    size: 'medium', // small | medium | large
+    showTitles: true, // off shows "Busy" instead of event names (for screen sharing)
+    choices: {}, // calendar id -> shown or not; calendars not listed follow Google
+  },
   ai: {
     provider: 'openai', // openai | gemini | compatible
     openaiModel: 'gpt-image-1',
@@ -62,6 +75,27 @@ const DEFAULTS = Object.freeze({
   },
   onboarded: false,
 });
+
+/**
+ * Reads a JSON file. A missing file gives `fallback`. A damaged one is kept
+ * as "<name>.broken" (so nothing the user had is lost for good, e.g. the
+ * cursor backup) before we start again with `fallback`.
+ */
+function readJsonFile(file, fallback = {}) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return fallback; // first run
+  }
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' ? value : fallback;
+  } catch {
+    try { fs.copyFileSync(file, `${file}.broken`); } catch { /* best effort */ }
+    return fallback;
+  }
+}
 
 /** Deep-merges saved values over defaults, so new settings get sane values. */
 function mergeDefaults(defaults, saved) {
@@ -79,13 +113,7 @@ class SettingsStore {
   constructor(dir) {
     this.file = path.join(dir, 'settings.json');
     fs.mkdirSync(dir, { recursive: true });
-    let saved = {};
-    try {
-      saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-    } catch {
-      saved = {}; // first run or unreadable file: start fresh
-    }
-    this.data = mergeDefaults(DEFAULTS, saved);
+    this.data = mergeDefaults(DEFAULTS, readJsonFile(this.file, {}));
     this.saveTimer = null;
   }
 
@@ -117,7 +145,10 @@ class SettingsStore {
 
   scheduleSave() {
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => this.saveNow(), 150);
+    this.saveTimer = setTimeout(() => {
+      // A full disk or a locked file must not crash the app; we try again on the next change.
+      try { this.saveNow(); } catch (err) { this.saveError = err; }
+    }, 150);
   }
 
   saveNow() {
@@ -128,4 +159,4 @@ class SettingsStore {
   }
 }
 
-module.exports = { SettingsStore, DEFAULTS, mergeDefaults };
+module.exports = { SettingsStore, DEFAULTS, mergeDefaults, readJsonFile };

@@ -2,12 +2,13 @@
  * Driftwall - Windows personalization app
  * Copyright (c) 2026 William (William20100221). Licensed under the MIT License.
  *
- * secrets.js - keeps AI API keys safe on this computer.
+ * secrets.js - keeps AI API keys and the Google sign-in safe on this computer.
  *
  * Keys are encrypted with Electron's safeStorage, which on Windows uses DPAPI:
  * only your Windows account on this PC can decrypt them. They are stored in
- * %APPDATA%\Driftwall\secrets.json, never inside the project folder, never in
- * git, and are only ever sent to the AI provider you picked.
+ * %APPDATA%\Driftwall\secrets.json (AI keys) and calendar-secrets.json (the
+ * Google sign-in), never inside the project folder, never in git, and are only
+ * ever sent to the service they belong to.
  */
 'use strict';
 
@@ -16,11 +17,12 @@ const path = require('node:path');
 
 class SecretStore {
   /**
-   * @param {string} dir folder to store secrets.json in
+   * @param {string} dir folder to store the file in
    * @param {{isEncryptionAvailable(): boolean, encryptString(s: string): Buffer, decryptString(b: Buffer): string}} safeStorage
+   * @param {string} [fileName] secrets.json for AI keys; the calendar sign-in uses its own file
    */
-  constructor(dir, safeStorage) {
-    this.file = path.join(dir, 'secrets.json');
+  constructor(dir, safeStorage, fileName = 'secrets.json') {
+    this.file = path.join(dir, fileName);
     this.safeStorage = safeStorage;
     this.memory = {}; // used if encryption is unavailable: kept for this session only
     try {

@@ -9,7 +9,9 @@
  *   { type: 'options', options }     change volume / speed / fit / motion
  *   { type: 'pause' } / { type: 'play' }
  *   { type: 'pointer', x, y }        mouse position (0..1) for parallax
- * Problems (a video that can't be decoded, a missing file) are sent back with
+ *   { type: 'calendar', data }       show (or with null, hide) the calendar card
+ * Items marked `still` are plain pictures shown under the calendar card: they
+ * never move. Problems (a video that can't be decoded, a missing file) are sent back with
  * liveHost.report() so the app can explain them instead of showing black.
  */
 (function () {
@@ -44,7 +46,7 @@
     clear();
     item = newItem;
     options = newOptions || {};
-    stage.dataset.fit = options.fit || 'cover';
+    stage.dataset.fit = item.fit || options.fit || 'cover';
     layer = document.createElement('div');
     layer.className = 'layer';
     stage.appendChild(layer);
@@ -59,6 +61,7 @@
       v.volume = clampVolume(options.volume);
       v.addEventListener('error', () => report(VIDEO_ERRORS[v.error && v.error.code] || 'The video could not be played.'));
       v.src = item.url;
+      v.defaultPlaybackRate = options.speed || 1; // survives the video (re)loading
       v.playbackRate = options.speed || 1;
       layer.appendChild(v);
       v.play().catch(() => { /* autoplay is allowed in Electron; errors arrive via the error event */ });
@@ -67,9 +70,18 @@
       img.alt = '';
       img.addEventListener('error', () => report('The picture could not be opened. It may have been moved or damaged.'));
       img.src = item.url;
+      if (item.span) {
+        // One picture across all monitors ("Span"): place this monitor's part.
+        Object.assign(img.style, {
+          left: `${item.span.left}px`, top: `${item.span.top}px`, width: `${item.span.width}px`, height: `${item.span.height}px`, objectFit: 'cover',
+        });
+      }
       // Slow motion effects only make sense for still pictures.
-      if (item.kind === 'image' && options.motion && options.motion !== 'none') img.className = `motion-${options.motion}`;
+      if (item.kind === 'image' && !item.still && options.motion && options.motion !== 'none') img.className = `motion-${options.motion}`;
       layer.appendChild(img);
+    } else if (item.kind === 'plain') {
+      // The Windows background is a solid colour: show a calm gradient.
+      layer.appendChild(Object.assign(document.createElement('div'), { className: 'plain' }));
     } else if (item.kind === 'scene') {
       const canvas = document.createElement('canvas');
       layer.appendChild(canvas);
@@ -88,22 +100,23 @@
 
   function applyOptions(newOptions) {
     options = { ...options, ...newOptions };
-    stage.dataset.fit = options.fit || 'cover';
+    stage.dataset.fit = (item && item.fit) || options.fit || 'cover';
     const v = stage.querySelector('video');
     if (v) {
       v.muted = options.muted !== false;
       v.volume = clampVolume(options.volume);
+      v.defaultPlaybackRate = options.speed || 1;
       v.playbackRate = options.speed || 1;
     }
     const img = stage.querySelector('img');
-    if (img && item && item.kind === 'image') img.className = options.motion && options.motion !== 'none' ? `motion-${options.motion}` : '';
+    if (img && item && item.kind === 'image' && !item.still) img.className = options.motion && options.motion !== 'none' ? `motion-${options.motion}` : '';
     if (sceneRunner) sceneRunner.setFps(options.fps);
     applyMouseEffects();
   }
 
   /** Web pages handle the mouse themselves, so parallax is for everything else. */
   function applyMouseEffects() {
-    const on = Boolean(options.mouseEffects) && item && item.kind !== 'web';
+    const on = Boolean(options.mouseEffects) && item && item.kind !== 'web' && !item.still;
     stage.classList.toggle('parallax', on);
     if (!on) {
       stage.style.removeProperty('--px');
@@ -113,7 +126,7 @@
   }
 
   function pointer(x, y) {
-    if (!options.mouseEffects || !item || item.kind === 'web') return;
+    if (!options.mouseEffects || !item || item.kind === 'web' || item.still) return;
     // -0.5..0.5 from the centre; CSS turns this into a small shift.
     stage.style.setProperty('--px', (Math.max(0, Math.min(1, x)) - 0.5).toFixed(3));
     stage.style.setProperty('--py', (Math.max(0, Math.min(1, y)) - 0.5).toFixed(3));
@@ -122,8 +135,11 @@
 
   /** Pausing saves CPU/GPU and battery while you're gaming or on battery. */
   function setPaused(p) {
+    const wasPaused = paused;
     paused = Boolean(p);
     stage.classList.toggle('paused', paused);
+    // The calendar is not redrawn while hidden; catch up when visible again.
+    if (wasPaused && !paused && window.DriftwallCalendar) window.DriftwallCalendar.refresh();
     const v = stage.querySelector('video');
     if (v) { if (paused) v.pause(); else v.play().catch(() => {}); }
     if (sceneRunner) sceneRunner.setPaused(paused);
@@ -143,6 +159,8 @@
         layer.appendChild(c);
       } else if (img) {
         img.style.visibility = '';
+        // Paused before the GIF finished loading: freeze it once it has.
+        if (paused && !img.complete) img.addEventListener('load', () => { if (paused) setPaused(true); }, { once: true });
       }
     }
   }
@@ -158,5 +176,7 @@
     else if (cmd.type === 'pause') setPaused(true);
     else if (cmd.type === 'play') setPaused(false);
     else if (cmd.type === 'pointer') pointer(cmd.x, cmd.y);
+    else if (cmd.type === 'calendar' && window.DriftwallCalendar) window.DriftwallCalendar.show(cmd.data);
   });
+  window.DriftwallCalendar && window.DriftwallCalendar.setPausedCheck(() => paused);
 })();

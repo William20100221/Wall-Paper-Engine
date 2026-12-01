@@ -12,7 +12,7 @@
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-5b5bd6">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0f9f6e">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.0-8b5cf6">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.3.0-8b5cf6">
 </p>
 
 <p align="center">
@@ -39,6 +39,7 @@
 | **Cursors** | Apply whole cursor sets (all 17 Windows pointers), import packs (folder, `.cur`, `.ani` or `install.inf`), edit each pointer, change the pointer size, and restore your original cursors with one click. Animated `.ani` cursors play in the app's previews. |
 | **Cursor maker** | Turn any picture into a crisp multi-size `.cur`: it removes a plain background, crops, finds the tip of the arrow, and lets you click to set the exact click point. Animated GIFs become animated `.ani` cursors. |
 | **AI Studio** | Bring your own API key (OpenAI, Google Gemini or any OpenAI-compatible service). Pick one of 14 ready-made style templates, type a few words, optionally add a reference picture, and get a wallpaper or a cursor. Make a whole matching cursor set from one result. Your last 20 prompts are one click away. |
+| **Google Calendar** | Sign in with Google (read-only) and your next events appear in a corner of your wallpaper, over still pictures and live wallpapers, and stay up to date. Choose the corner, size, monitors, days and calendars, or hide event names while you share your screen. [Setup guide](docs/google-calendar.md) |
 | **Windows colours** | Light / dark mode, the accent colour (pick one, or let it follow your wallpaper; experimental), and the lock screen picture. |
 | **Automation** | Slideshow (every 5 minutes to every day, shuffle or in order), or day & night wallpapers with automatic light / dark mode. |
 | **Troubleshooting** | Settings shows your Windows build and how live wallpapers are attached, lets you switch method (classic or Windows 11 24H2), restart them, and open the log. |
@@ -49,21 +50,29 @@ It ships with 6 original wallpapers, 4 animated scenes and 2 cursor sets (Midnig
 ## Get started (no coding needed)
 
 **Option A: ready-made app**
-1. Get `Driftwall-0.1.0-win.zip` from the [Releases page](https://github.com/William20100221/Wall-Paper-Engine/releases) (or from the `release` folder after running `build.cmd`).
-2. Right-click the zip, choose **Extract All**, open the folder and double-click **Driftwall.exe**.
+1. Open the [latest release](https://github.com/William20100221/Wall-Paper-Engine/releases/latest) and download `Driftwall-Setup-<version>-x64.exe` (most PCs) or `-arm64.exe` (ARM PCs such as Snapdragon). There are also zips if you'd rather not install anything.
+2. Run the installer. For a zip: right-click it, choose **Extract All**, open the folder and double-click **Driftwall.exe**.
 3. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway** (the app is not code-signed yet).
 
 **Option B: run from this folder**
 - Double-click **`run.cmd`**. The first time it installs Node.js and the app's packages, then starts Driftwall.
 - Double-click **`build.cmd`** to make your own installer and zip in the `release` folder.
 - Double-click **`update.cmd`** to download the newest code from GitHub (this replaces local changes).
-- Double-click **`publish-release.cmd`** to upload the built zip to GitHub Releases so others can download it.
+- Releases are built automatically: when a version tag such as `v0.3.0` is pushed, GitHub builds the installers and zips for x64 and ARM64 and publishes them (see `.github/workflows/release.yml`). `publish-release.cmd` can still upload zips you built yourself.
 
 ## Using AI Studio safely
 
 - You need your own key: [OpenAI](https://platform.openai.com/api-keys) or [Google AI Studio](https://aistudio.google.com/app/apikey). Images cost money on your own account, so check the provider's pricing.
 - Your key is **encrypted with Windows (DPAPI)** and saved in `%APPDATA%\Driftwall\secrets.json`, outside this project, so it can never be committed to Git. Only the last 4 characters are ever shown in the app.
 - The key is only sent to the provider you picked, from the app's background process, never from the web page.
+
+## Google Calendar on your desktop
+
+1. Open **Calendar** in Driftwall and follow the 5 one-time steps (about 5 minutes): they make a free Google Cloud "client" for your own copy of Driftwall. Each step has a button that opens the right Google page.
+2. Click **Sign in with Google**. Your browser opens; choose your account and allow Driftwall to see your calendars.
+3. Your events appear on the desktop. Pick the corner, size and calendars on the same page.
+
+Driftwall only asks for read-only access, keeps your sign-in encrypted with Windows (DPAPI) in `%APPDATA%\Driftwall\calendar-secrets.json`, never saves your events to disk, and only talks to Google. While your Google app is in *Testing*, Google signs you out every 7 days; the [setup guide](docs/google-calendar.md#stay-signed-in) shows how to stop that, and explains every error Google can show.
 
 ## How it works (for the curious)
 
@@ -87,10 +96,12 @@ src/
     lockscreen.js  lock screen picture (WinRT through the built-in Windows PowerShell)
     ai/prompts.js  the prompt templates and the rules added to every prompt
     ai/providers.js OpenAI, Gemini and OpenAI-compatible image APIs
+    calendar/      Google sign-in (loopback + PKCE), reading events, keeping the agenda up to date
+    plan.js        which monitors need a wallpaper window (live wallpapers, and stills under the calendar)
     library.js, settings.js, secrets.js   your files, settings and encrypted keys
   preload/         the small, safe bridge between the UI and the back end
   renderer/        the user interface (plain HTML/CSS/JS, no build step)
-  live/            the page that plays inside each live wallpaper window + animated scenes
+  live/            the page that plays inside each live wallpaper window + animated scenes + the calendar card
   helper/          the hidden page used by media-helper.js
 assets/            icon, sample wallpapers, built-in cursor sets
 scripts/           asset generator and build hook
@@ -104,7 +115,7 @@ Driftwall only changes per-user settings (`HKEY_CURRENT_USER`), never needs admi
 ```bash
 npm install
 npm start        # run the app
-npm test         # 32 unit tests
+npm test         # 66 unit tests
 npm run build    # Windows installer + zip in ./release
 python scripts/generate_assets.py   # re-draw the built-in artwork (needs pillow + numpy)
 ```

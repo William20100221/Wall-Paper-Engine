@@ -176,7 +176,8 @@ function buildPrompt({ kind, templateId, subject, paletteId, extra, referenceMod
   const template = list.find((t) => t.id === templateId) || list[0];
   const roleInfo = kind === 'cursor' && role ? CURSOR_ROLES[role] : null;
   const cleanSubject = String(subject || '').trim() || (roleInfo ? roleInfo.subject : template.defaultSubject);
-  const parts = [template.prompt.replace('{subject}', cleanSubject) + '.'];
+  // A function keeps "$&" or "$1" in what the user typed from being treated as special.
+  const parts = [template.prompt.replace('{subject}', () => cleanSubject) + '.'];
 
   const palette = PALETTES.find((p) => p.id === paletteId);
   if (palette && palette.words) parts.push(`Use a ${palette.words}.`);

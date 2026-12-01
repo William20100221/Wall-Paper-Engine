@@ -32,7 +32,14 @@
       icon: 'key', title: p.name,
       desc: h('span', null, saved ? `Key saved${saved.persistent ? ', encrypted on this PC' : ' for this session only'}` : 'No key yet', p.keyUrl ? [' · ', h('a', { onclick: () => DW.api.openExternal(p.keyUrl) }, 'Get a key')] : null),
       control: h('div', { class: 'row' }, input,
-        h('button', { class: 'btn sm primary', onclick: (e) => DW.run(async () => { await DW.api.ai.setKey(p.id, drafts[p.id] || ''); drafts[p.id] = ''; }, { button: e.currentTarget, success: 'Key saved' }) }, 'Save'),
+        h('button', {
+          class: 'btn sm primary', onclick: (e) => DW.run(async () => {
+            // An empty box would delete the saved key; removing has its own button.
+            if (!(drafts[p.id] || '').trim()) throw new Error('Paste your API key into the box first.');
+            await DW.api.ai.setKey(p.id, drafts[p.id]);
+            drafts[p.id] = '';
+          }, { button: e.currentTarget, success: 'Key saved' }),
+        }, 'Save'),
         saved ? h('button', { class: 'btn sm ghost danger', title: 'Remove key', onclick: (e) => DW.run(() => DW.api.ai.setKey(p.id, ''), { button: e.currentTarget, success: 'Key removed' }) }, DW.icon('trash')) : null),
     });
   }
