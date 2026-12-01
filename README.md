@@ -58,7 +58,7 @@ It ships with 6 original wallpapers, 4 animated scenes and 2 cursor sets (Midnig
 - Double-click **`run.cmd`**. The first time it installs Node.js and the app's packages, then starts Driftwall.
 - Double-click **`build.cmd`** to make your own installer and zip in the `release` folder.
 - Double-click **`update.cmd`** to download the newest code from GitHub (this replaces local changes).
-- Releases are built automatically: when a version tag such as `v0.3.0` is pushed, GitHub builds the installers and zips for x64 and ARM64 and publishes them (see `.github/workflows/release.yml`). `publish-release.cmd` can still upload zips you built yourself.
+- Releases are made automatically: when `main` gets a new version number in `package.json`, GitHub builds the installers and zips for x64 and ARM64 on Windows and publishes the release, with `docs/releases/v<version>.md` as the notes (see `.github/workflows/release.yml`). `publish-release.cmd` can still upload zips you built yourself.
 
 ## Using AI Studio safely
 
