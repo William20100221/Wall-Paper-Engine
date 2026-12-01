@@ -164,24 +164,48 @@
     const c = state.settings.calendar;
     const cal = state.calendar;
     return {
-      position: c.position, size: c.size, daysAhead: c.daysAhead, message: cal.lastSync ? '' : 'Loading your calendar...',
-      events: cal.events.slice(0, 40).map((e) => ({ ...e, title: c.showTitles ? e.title : 'Busy', location: c.showTitles ? e.location : '' })),
+      layout: c.layout, weekMode: c.weekMode, iconRoom: c.iconRoom, iconRows: c.iconRows,
+      position: c.position, size: c.size, daysAhead: c.daysAhead, prefs: cal.prefs,
+      message: cal.lastSync ? '' : 'Loading your calendar...',
+      insets: { bottom: 48 }, // a taskbar at the bottom, like most PCs
+      events: cal.events.map((e) => ({ ...e, title: c.showTitles ? e.title : 'Busy', location: c.showTitles ? e.location : '' })),
     };
   }
 
-  /** A small picture of your desktop with the card where it will appear. */
+  /** Faint squares where desktop icons usually are, so "Leave room for icons" makes sense. */
+  function iconGhosts(c) {
+    if (c.iconRoom !== 'top' && c.iconRoom !== 'left') return null;
+    const n = Math.max(1, Math.min(4, Number(c.iconRows) || 2));
+    const out = [];
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < (c.iconRoom === 'top' ? 12 : 5); b++) {
+        const x = c.iconRoom === 'top' ? 12 + b * 80 : 12 + a * 80;
+        const y = c.iconRoom === 'top' ? 10 + a * 100 : 10 + b * 100;
+        out.push(h('i', { class: 'cal-preview-icon', style: { left: `${x}px`, top: `${y}px` } }));
+      }
+    }
+    return out;
+  }
+
+  /** A small picture of your desktop with the calendar where it will appear. */
   function preview(state) {
     const item = DW.currentItem();
-    const screenEl = h('div', { class: 'cal-preview-screen' });
+    const c = state.settings.calendar;
+    const screenEl = h('div', { class: 'cal-preview-screen' }, h('div', { class: 'cal-preview-taskbar' }));
     const card = h('div');
     screenEl.appendChild(card);
-    try { Cal().renderCard(card, previewData(state)); } catch { /* preview only */ }
+    const ghosts = iconGhosts(c);
+    if (ghosts) screenEl.append(...ghosts);
     const box = h('div', { class: 'cal-preview' },
       h('div', { class: 'cal-preview-bg' }, item && item.kind !== 'web' ? DW.media(item, {}) : null), screenEl);
     // The "screen" is 1280 px wide and scaled down to fit the box.
     const fit = () => { if (box.clientWidth) screenEl.style.transform = `scale(${box.clientWidth / 1280})`; };
     new ResizeObserver(fit).observe(box);
-    requestAnimationFrame(fit);
+    requestAnimationFrame(() => {
+      fit();
+      // Drawn once on screen, so the bar can measure how much fits.
+      try { Cal().renderCard(card, previewData(state)); } catch { /* preview only */ }
+    });
     return box;
   }
 
@@ -207,14 +231,30 @@
   function optionsCard(state) {
     const c = state.settings.calendar;
     const many = (state.displays || []).length > 1;
+    const week = c.layout !== 'agenda';
+    const room = ['none', 'top', 'left'].includes(c.iconRoom) ? c.iconRoom : 'top';
     return h('div', { class: 'card' },
       h('div', { class: 'card-pad', style: { paddingBottom: '6px' } }, h('h2', null, 'On your desktop')),
       h('div', { class: 'list' },
         DW.listRow({ icon: 'calendar', title: 'Show the calendar on the desktop', control: DW.toggle(c.showOnDesktop, (v) => setOpt({ showOnDesktop: v }), 'Show the calendar on the desktop') }),
-        DW.listRow({ icon: 'maximize', title: 'Corner', control: DW.select(POSITIONS, c.position, (v) => setOpt({ position: v })) }),
+        DW.listRow({
+          icon: 'grid', title: 'Layout', desc: week ? 'A week view over the whole wallpaper, like Google Calendar' : 'A small bar in a corner with what\'s next',
+          control: DW.segmented([{ value: 'week', label: 'Week' }, { value: 'agenda', label: 'Bar' }], week ? 'week' : 'agenda', (v) => setOpt({ layout: v })),
+        }),
+        week
+          ? DW.listRow({ icon: 'clock', title: 'Days shown', control: DW.select([{ value: 'week', label: 'This week' }, { value: 'rolling', label: 'Today + 6 days' }], c.weekMode === 'rolling' ? 'rolling' : 'week', (v) => setOpt({ weekMode: v })) })
+          : DW.listRow({ icon: 'maximize', title: 'Corner', control: DW.select(POSITIONS, c.position, (v) => setOpt({ position: v })) }),
+        week ? null : DW.listRow({ icon: 'clock', title: 'Show events for', control: DW.select([1, 3, 7, 14].map((d) => ({ value: String(d), label: d === 1 ? 'Today' : `${d} days` })), String(c.daysAhead), (v) => setOpt({ daysAhead: Number(v) })) }),
+        DW.listRow({
+          icon: 'layers', title: 'Leave room for desktop icons', desc: 'Your icons stay on top of the wallpaper, so the calendar starts after them',
+          control: DW.segmented([{ value: 'none', label: 'None' }, { value: 'top', label: 'Top' }, { value: 'left', label: 'Left' }], room, (v) => setOpt({ iconRoom: v })),
+        }),
+        room === 'none' ? null : DW.listRow({
+          icon: 'image', title: room === 'top' ? 'Rows of icons' : 'Columns of icons',
+          control: DW.select([1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) })), String(c.iconRows || 2), (v) => setOpt({ iconRows: Number(v) })),
+        }),
         many ? DW.listRow({ icon: 'monitor', title: 'Monitors', control: DW.segmented([{ value: 'primary', label: 'Main' }, { value: 'all', label: 'All' }], c.displays, (v) => setOpt({ displays: v })) }) : null,
-        DW.listRow({ icon: 'resize', title: 'Size', control: DW.segmented([{ value: 'small', label: 'S' }, { value: 'medium', label: 'M' }, { value: 'large', label: 'L' }], c.size, (v) => setOpt({ size: v })) }),
-        DW.listRow({ icon: 'clock', title: 'Show events for', control: DW.select([1, 3, 7, 14].map((d) => ({ value: String(d), label: d === 1 ? 'Today' : `${d} days` })), String(c.daysAhead), (v) => setOpt({ daysAhead: Number(v) })) }),
+        DW.listRow({ icon: 'resize', title: 'Text size', control: DW.segmented([{ value: 'small', label: 'S' }, { value: 'medium', label: 'M' }, { value: 'large', label: 'L' }], c.size, (v) => setOpt({ size: v })) }),
         DW.listRow({ icon: 'eye', title: 'Show event names', desc: 'Off shows "Busy" instead, handy when sharing your screen', control: DW.toggle(c.showTitles, (v) => setOpt({ showTitles: v }), 'Show event names') })));
   }
 
@@ -223,7 +263,8 @@
   function agendaCard(state) {
     const cal = state.calendar;
     const now = Date.now();
-    const groups = Cal() ? Cal().groupEvents(cal.events, now, 40) : [];
+    const f = Cal() ? Cal().formats(cal.prefs || {}) : null;
+    const groups = Cal() ? Cal().groupEvents(cal.events, now, 40, f) : [];
     const body = groups.length
       ? groups.map((g) => h('div', { class: 'cal-agenda-group' },
         h('div', { class: 'cal-agenda-label' }, g.label),
@@ -231,7 +272,7 @@
           h('i', { style: { background: /^#[0-9a-f]{6}$/i.test(e.color) ? e.color : 'var(--accent)' } }),
           h('div', { class: 'grow', style: { minWidth: 0 } },
             h('div', { class: 'cal-agenda-title' }, e.title),
-            h('div', { class: 'subtle' }, Cal().metaFor(e, now), cal.calendars.length > 1 && !isPrimary(cal, e.calendarId) ? ` · ${e.calendarName}` : ''))))))
+            h('div', { class: 'subtle' }, Cal().metaFor(e, now, f), cal.calendars.length > 1 && !isPrimary(cal, e.calendarId) ? ` · ${e.calendarName}` : ''))))))
       : h('div', { class: 'empty', style: { padding: '28px 12px' } }, h('p', null, cal.lastSync ? 'Nothing coming up in the calendars you picked.' : 'Loading your calendar...'));
     return h('div', { class: 'card' },
       h('div', { class: 'card-pad', style: { paddingBottom: '6px' } }, h('h2', null, 'Coming up')),
@@ -260,7 +301,7 @@
       h('div', { class: 'grid-2' },
         h('div', { class: 'card card-pad' }, h('h2', { style: { marginBottom: '12px' } }, 'Preview'), preview(state),
           h('p', { class: 'subtle', style: { marginTop: '12px' } }, state.settings.calendar.showOnDesktop
-            ? 'The card sits on your wallpaper, behind your apps and desktop icons, and updates by itself. It also shows over live wallpapers.'
+            ? 'The calendar is part of your wallpaper: behind your apps and desktop icons, so it can\'t be clicked. It updates by itself, also over live wallpapers. To open an event, use Open Google Calendar in the tray menu.'
             : 'The calendar is hidden from your desktop right now.')),
         optionsCard(state)),
       h('div', { class: 'grid-2' }, agendaCard(state), calendarsCard(state)));

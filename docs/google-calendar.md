@@ -1,13 +1,27 @@
 # Google Calendar on your desktop
 
-Driftwall can show your next events from Google Calendar in a corner of your
-wallpaper. The card updates by itself every 5 minutes, after your PC wakes
-up, and when you press **Refresh**. It works over still pictures and live
-wallpapers, on your main monitor or on all of them.
+Driftwall can show your Google Calendar on your wallpaper, in two ways:
+
+- **Week**: a week view over the whole wallpaper, like Google Calendar's
+  week view, in frosted glass: days side by side, the hours down the side,
+  all-day events as bars on top and a red line at the current time.
+- **Bar**: a small list of what's next in a corner.
+
+It updates by itself every 5 minutes, after your PC wakes up, and when you
+press **Refresh**. It works over still pictures and live wallpapers, on your
+main monitor or on all of them.
 
 <p align="center">
-  <img src="screenshots/calendar-desktop.jpg" width="720" alt="The calendar card on a live wallpaper">
+  <img src="screenshots/calendar-desktop.jpg" width="720" alt="The week view on the wallpaper">
 </p>
+<p align="center">
+  <img src="screenshots/calendar-bar.jpg" width="720" alt="The bar in the top right corner">
+</p>
+
+The calendar is part of your wallpaper, so it sits behind your apps and
+desktop icons and can't be clicked. Nothing on it looks like a button. To
+open an event, right-click Driftwall in the tray and choose **Open Google
+Calendar**.
 
 Driftwall only asks Google for **read-only** access
 (`calendar.readonly`): it can see your calendars, but it can never add,
@@ -60,7 +74,7 @@ opens the right page.
 
 While your app's publishing status is **Testing** (the default), Google ends
 the sign-in after **7 days**. Driftwall then shows *"sign in again"* on the
-desktop card and in the app; one click on **Sign in with Google** fixes it.
+calendar on the desktop and in the app; one click on **Sign in with Google** fixes it.
 
 To stop this, open [Audience](https://console.cloud.google.com/auth/audience)
 and click **Publish app**, then **Confirm**. Google may say that the app
@@ -74,14 +88,23 @@ in, where you click **Continue**. Then sign in once more in Driftwall.
   <img src="screenshots/calendar-page.png" width="720" alt="The Calendar page in Driftwall">
 </p>
 
-- **Corner**: top right (default, away from desktop icons), top left, bottom
-  right or bottom left. The card never goes under the taskbar.
+- **Layout**: **Week** (the whole wallpaper) or **Bar** (a corner).
+- **Days shown** (week): **This week**, starting on the first day of the week
+  you chose in Google Calendar, or **Today + 6 days**. Times use 12 or
+  24 hours like your Google Calendar, and *Hide weekends* is followed too.
+- **Corner** (bar): top right (default), top left, bottom right or bottom
+  left. The bar never goes under the taskbar, and shows as many events as
+  fit.
+- **Show events for** (bar): today, 3 days, 7 days or 14 days.
+- **Leave room for desktop icons**: your icons are always drawn on top of the
+  wallpaper, so the calendar can start after them. Choose **Top** (icons in
+  rows along the top, the default), **Left** (icons in columns, like a new
+  Windows PC) or **None**, and how many rows or columns.
 - **Monitors**: only the main monitor, or all of them.
-- **Size**: small, medium or large.
-- **Show events for**: today, 3 days, 7 days or 14 days.
-- **Show event names**: turn it off before sharing your screen; the card then
-  says *Busy* instead of the event name, and names are not even sent to the
-  wallpaper.
+- **Text size**: small, medium or large.
+- **Show event names**: turn it off before sharing your screen; the calendar
+  then says *Busy* instead of the event name, and names are not even sent
+  to the wallpaper.
 - **Calendars**: tick the calendars you want. Calendars you have not chosen
   follow what you show in Google Calendar itself.
 
@@ -113,18 +136,25 @@ shown. The same meeting in two of your calendars is shown once.
 | Driftwall: *"Google did not accept the client ID or secret"* | The client was deleted, or the ID and secret come from different clients. Click **Change Google client** and add the JSON file again. |
 | Driftwall: *"Driftwall needs permission to see your calendar"* | On Google's consent page, tick *See and download any calendar you can access*. |
 | Signed out every week | See [Stay signed in](#stay-signed-in). |
-| The card is not on the desktop | Check **Show the calendar on the desktop** and the **Monitors** option. Driftwall must keep running in the tray. |
+| The calendar is not on the desktop | Check **Show the calendar on the desktop** and the **Monitors** option. Driftwall must keep running in the tray. |
+| Desktop icons cover the calendar | Change **Leave room for desktop icons** (Top or Left) and the number of rows or columns. |
+| The picture behind the calendar looks cut off or stretched | Driftwall copies the fit (Fill, Fit, Stretch, Tile, Centre, Span) and the background colour you chose in Windows Settings > Personalisation > Background. After changing them there, wait up to 30 seconds. |
 
 ## How it works (for the curious)
 
 - `src/main/calendar/google-auth.js`: sign-in (loopback redirect + PKCE),
   token refresh and revoke.
-- `src/main/calendar/google-calendar.js`: reads the calendar list and events
-  (`singleEvents=true`, only the fields the card needs) and merges them.
+- `src/main/calendar/google-calendar.js`: reads the calendar list, this
+  week's and the coming events (`singleEvents=true`, only the fields the
+  calendar needs) and merges them.
 - `src/main/calendar/service.js`: keeps the agenda up to date and decides what
-  the app and the desktop card may see.
+  the app and the desktop calendar may see.
 - `src/main/plan.js`: a monitor showing a still picture gets a wallpaper
-  window with the same picture while the calendar is on, so the card can be
-  drawn behind your desktop icons. Live wallpapers draw the card themselves.
-- `src/live/calendar.js` and `calendar.css`: the card itself. Event names are
-  only ever inserted as plain text.
+  window with the same picture, drawn with the same fit and background colour
+  as Windows, while the calendar is on, so the calendar can be drawn behind
+  your desktop icons. Live wallpapers draw the calendar themselves.
+- `src/live/calendar.js` and `calendar.css`: the week view and the bar. Event
+  names are only ever inserted as plain text.
+- Besides your events, Driftwall reads three of your Google Calendar settings
+  (first day of the week, 24-hour time, hide weekends) so the week looks like
+  yours.

@@ -17,7 +17,7 @@ const DEFAULTS = Object.freeze({
   version: 1,
   appearance: { theme: 'system', accent: 'indigo' }, // theme: system | light | dark
   general: { launchAtLogin: false, startMinimized: true, closeToTray: true, restoreOnStart: true },
-  static: { currentItemId: null, fit: 'fill' },
+  static: { currentItemId: null, fit: 'fill', fitChosen: false }, // fitChosen: you picked a fit in Driftwall (else it follows Windows)
   live: {
     currentItemId: null,
     muted: true,
@@ -57,9 +57,13 @@ const DEFAULTS = Object.freeze({
     clientId: '', // the "Desktop app" client from Google Cloud (not a secret)
     account: '', // the Google account that is signed in, shown in the app
     showOnDesktop: true,
-    position: 'top-right', // top-right | top-left | bottom-right | bottom-left
+    layout: 'week', // week: a week view over the whole wallpaper | agenda: a small bar in a corner
+    weekMode: 'week', // week: this week (Google's first day of the week) | rolling: today and the next 6 days
+    iconRoom: 'top', // room left free for desktop icons: none | top | left
+    iconRows: 2, // how many rows (top) or columns (left) of icons
+    position: 'top-right', // the bar's corner: top-right | top-left | bottom-right | bottom-left
     displays: 'primary', // primary | all
-    daysAhead: 7,
+    daysAhead: 7, // how far ahead the bar looks
     size: 'medium', // small | medium | large
     showTitles: true, // off shows "Busy" instead of event names (for screen sharing)
     choices: {}, // calendar id -> shown or not; calendars not listed follow Google

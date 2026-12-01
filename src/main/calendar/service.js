@@ -19,6 +19,8 @@ const gcal = require('./google-calendar');
 const SYNC_EVERY_MS = 5 * 60 * 1000;
 const POSITIONS = ['top-right', 'top-left', 'bottom-right', 'bottom-left'];
 const SIZES = ['small', 'medium', 'large'];
+const LAYOUTS = ['week', 'agenda'];
+const ICON_ROOM = ['none', 'top', 'left'];
 const TESTING_NOTE = 'Google signs Driftwall out every 7 days while your Google Cloud app is in "Testing". Sign in again, or see "Stay signed in" in the setup steps.';
 
 class CalendarService {
@@ -45,6 +47,7 @@ class CalendarService {
     this.access = null; // { token, expiresAt }
     this.calendars = [];
     this.events = [];
+    this.prefs = { ...gcal.DEFAULT_PREFS }; // first day of the week, 24-hour time... from Google Calendar
     this.lastSync = 0;
     this.error = null; // { message, action? }
     this.problems = [];
@@ -83,6 +86,7 @@ class CalendarService {
       canPersist: this.store.canPersist(),
       calendars: this.calendars.map((c) => ({ ...c, shown: c.id in (s.choices || {}) ? Boolean(s.choices[c.id]) : c.selected })),
       events: this.events,
+      prefs: this.prefs,
       lastSync: this.lastSync,
       error: this.error,
       problems: this.problems,
@@ -99,13 +103,18 @@ class CalendarService {
     else if (!this.lastSync) message = this.error ? this.error.message : 'Loading your calendar...';
     else if (stale) message = 'Offline: showing your calendar from earlier.';
     return {
+      layout: LAYOUTS.includes(s.layout) ? s.layout : 'week',
+      weekMode: s.weekMode === 'rolling' ? 'rolling' : 'week',
+      iconRoom: ICON_ROOM.includes(s.iconRoom) ? s.iconRoom : 'top',
+      iconRows: s.iconRows,
       position: POSITIONS.includes(s.position) ? s.position : 'top-right',
       size: SIZES.includes(s.size) ? s.size : 'medium',
       daysAhead: s.daysAhead,
+      prefs: this.prefs,
       updatedAt: this.lastSync,
       message,
       // With "Show event names" off, names never reach the wallpaper at all.
-      events: connected ? this.events.slice(0, 40).map((e) => ({
+      events: connected ? this.events.map((e) => ({
         title: s.showTitles ? e.title : 'Busy',
         location: s.showTitles ? e.location : '',
         start: e.start,
@@ -247,6 +256,7 @@ class CalendarService {
       this.calendars = agenda.calendars;
       this.events = agenda.events;
       this.problems = agenda.problems;
+      this.prefs = agenda.prefs || { ...gcal.DEFAULT_PREFS };
       this.lastSync = this.now();
       this.error = null;
       const primary = agenda.calendars.find((c) => c.primary);
@@ -269,7 +279,7 @@ class CalendarService {
     return this.publicState();
   }
 
-  /** Re-sorts / re-filters what is already loaded (after changing calendars or days). */
+  /** Downloads again when the calendars or days change; otherwise just redraws. */
   async settingsChanged(patch = {}) {
     if ('choices' in patch || 'daysAhead' in patch) await this.sync();
     else this.onChange();
@@ -302,4 +312,4 @@ class CalendarService {
   }
 }
 
-module.exports = { CalendarService, POSITIONS, SIZES, SYNC_EVERY_MS };
+module.exports = { CalendarService, POSITIONS, SIZES, LAYOUTS, ICON_ROOM, SYNC_EVERY_MS };

@@ -143,7 +143,7 @@ test('events: all-day, timed, colours; cancelled, declined and working-location 
 });
 
 /** A tiny fake of the Google Calendar API. */
-function fakeGoogle({ calendars, events, failCalendar, status } = {}) {
+function fakeGoogle({ calendars, events, failCalendar, status, prefs } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     calls.push(url);
@@ -156,6 +156,7 @@ function fakeGoogle({ calendars, events, failCalendar, status } = {}) {
     if (url.startsWith(auth.TOKEN_URL.replace('/token', '/revoke'))) return json(200, {});
     const u = new URL(url);
     if (u.pathname.endsWith('/users/me/calendarList')) return json(200, { items: calendars });
+    if (u.pathname.endsWith('/users/me/settings')) return prefs ? json(200, { items: prefs }) : json(404, { error: { message: 'Not Found' } });
     const m = /\/calendars\/([^/]+)\/events$/.exec(u.pathname);
     if (m) {
       const id = decodeURIComponent(m[1]);
@@ -180,6 +181,7 @@ const EVENTS = {
     { id: '1', iCalUID: 'x1', summary: 'Team sync', start: { dateTime: at(9) }, end: { dateTime: at(10) } },
     { id: '2', iCalUID: 'dinner', summary: 'Dinner', start: { dateTime: at(19) }, end: { dateTime: at(21) } },
     { id: '3', iCalUID: 'x3', summary: 'Ended', start: { dateTime: at(7) }, end: { dateTime: at(8) } },
+    { id: '7', iCalUID: 'x7', summary: 'Last week', start: { dateTime: new Date(2026, 10, 27, 9).toISOString() }, end: { dateTime: new Date(2026, 10, 27, 10).toISOString() } },
   ],
   family: [
     { id: '4', iCalUID: 'dinner', summary: 'Dinner', start: { dateTime: at(19) }, end: { dateTime: at(21) } },
@@ -188,21 +190,35 @@ const EVENTS = {
   holidays: [{ id: '6', summary: 'Holiday', start: { date: '2026-12-03' }, end: { date: '2026-12-04' } }],
 };
 
-test('agenda: merges calendars, follows Google\'s ticks, removes duplicates and ended events', async () => {
+test('agenda: merges calendars, follows Google\'s ticks, removes duplicates, keeps this week', async () => {
   const g = fakeGoogle({ calendars: CALENDARS, events: EVENTS, failCalendar: 'old' });
   const agenda = await gcal.fetchAgenda({ accessToken: 'at', choices: {}, daysAhead: 7, now: NOW, fetchImpl: g.fetchImpl });
   assert.deepEqual(agenda.calendars.map((c) => c.name), ['me@example.com', 'Family', 'Holidays', 'Old shared']);
-  assert.deepEqual(agenda.events.map((e) => e.title), ['Team sync', 'Dinner', 'Birthday']);
+  // "Ended" happened earlier this week, so the week view still shows it; last week's event is gone.
+  assert.deepEqual(agenda.events.map((e) => e.title), ['Ended', 'Team sync', 'Dinner', 'Birthday']);
   assert.equal(agenda.problems.length, 1, 'one broken calendar does not stop the others');
   assert.match(agenda.problems[0], /Old shared/);
+  // Google Calendar settings could not be read: weeks start on Sunday, the PC's time format is used.
+  assert.deepEqual(agenda.prefs, { weekStart: 0, hour24: null, hideWeekends: false });
   const eventsUrl = new URL(g.calls.find((u) => u.includes('/calendars/me%40example.com/events')));
   assert.equal(eventsUrl.searchParams.get('singleEvents'), 'true');
-  assert.equal(Date.parse(eventsUrl.searchParams.get('timeMin')), NOW);
+  assert.equal(Date.parse(eventsUrl.searchParams.get('timeMin')), new Date(2026, 10, 29).getTime(), 'from Sunday, the start of this week');
   assert.equal(Date.parse(eventsUrl.searchParams.get('timeMax')), new Date(2026, 11, 8).getTime());
 
   // Ticking "Holidays" and unticking "Family" in Driftwall.
   const mine = await gcal.fetchAgenda({ accessToken: 'at', choices: { holidays: true, family: false }, daysAhead: 7, now: NOW, fetchImpl: g.fetchImpl });
-  assert.deepEqual(mine.events.map((e) => e.title), ['Team sync', 'Dinner', 'Holiday']);
+  assert.deepEqual(mine.events.map((e) => e.title), ['Ended', 'Team sync', 'Dinner', 'Holiday']);
+});
+
+test('agenda: follows your Google Calendar settings (first day of the week, 24-hour time)', async () => {
+  const prefs = [{ id: 'weekStart', value: '1' }, { id: 'format24HourTime', value: 'true' }, { id: 'hideWeekends', value: 'false' }, { id: 'timezone', value: 'Pacific/Auckland' }];
+  const g = fakeGoogle({ calendars: CALENDARS, events: EVENTS, prefs });
+  const agenda = await gcal.fetchAgenda({ accessToken: 'at', choices: {}, daysAhead: 3, now: NOW, fetchImpl: g.fetchImpl });
+  assert.deepEqual(agenda.prefs, { weekStart: 1, hour24: true, hideWeekends: false });
+  const eventsUrl = new URL(g.calls.find((u) => u.includes('/calendars/me%40example.com/events')));
+  assert.equal(Date.parse(eventsUrl.searchParams.get('timeMin')), new Date(2026, 10, 30).getTime(), 'from Monday');
+  assert.equal(Date.parse(eventsUrl.searchParams.get('timeMax')), new Date(2026, 11, 8).getTime(), 'always at least a week');
+  assert.equal(gcal.startOfWeek(new Date(2026, 11, 5, 23).getTime(), 6), new Date(2026, 11, 5).getTime(), 'Saturday start');
 });
 
 test('agenda: "API not turned on" explains how to fix it', async () => {
@@ -255,7 +271,7 @@ test('service: syncs the agenda and remembers the account', async () => {
   const st = t.s.publicState();
   assert.equal(st.connected, true);
   assert.equal(st.account, 'me@example.com');
-  assert.deepEqual(st.events.map((e) => e.title), ['Team sync', 'Dinner', 'Birthday']);
+  assert.deepEqual(st.events.map((e) => e.title), ['Ended', 'Team sync', 'Dinner', 'Birthday']);
   assert.equal(st.lastSync, NOW);
   assert.deepEqual(st.calendars.map((c) => c.shown), [true, true, false, true]);
   assert.equal(t.s.wantsOverlay(), true);
@@ -272,7 +288,11 @@ test('service: "Show event names" off means names never reach the wallpaper', as
   t.store.set('refreshToken', 'rt');
   await t.s.sync();
   const data = t.s.overlayData();
-  assert.deepEqual(data.events.map((e) => e.title), ['Busy', 'Busy', 'Busy']);
+  assert.deepEqual(data.events.map((e) => e.title), ['Busy', 'Busy', 'Busy', 'Busy']);
+  // The desktop gets the layout and the week settings too.
+  assert.equal(data.layout, 'week');
+  assert.equal(data.iconRoom, 'top');
+  assert.deepEqual(data.prefs, { weekStart: 0, hour24: null, hideWeekends: false });
   assert.doesNotMatch(JSON.stringify(data), /Team sync|Dinner/);
 });
 
@@ -304,7 +324,7 @@ test('service: offline keeps the events it has', async () => {
   await t.s.sync();
   const st = t.s.publicState();
   assert.equal(st.connected, true);
-  assert.equal(st.events.length, 3);
+  assert.equal(st.events.length, 4);
   assert.match(st.error.message, /internet/);
 });
 
@@ -333,7 +353,7 @@ test('service: sign-in through the browser stores the refresh token and loads ev
   await t.s.signIn();
   t.s.stop();
   assert.equal(t.store.get('refreshToken'), 'new-rt');
-  assert.equal(t.s.publicState().events.length, 3);
+  assert.equal(t.s.publicState().events.length, 4);
   assert.equal(t.s.publicState().signingIn, false);
 });
 
@@ -363,6 +383,27 @@ test('plan: the calendar adds a window over still pictures; live wallpapers are 
   const spanned = buildLivePlan({ screens, defaultItem: null, overlay: new Set([1]), staticFit: 'span', windowsWallpaper, spanFor: () => ({ left: -1920, top: 0, width: 3840, height: 1080 }) });
   assert.deepEqual(spanned.byDisplay.get(1).span, { left: -1920, top: 0, width: 3840, height: 1080 });
   assert.match(spanned.byDisplay.get(1).id, /span-/);
+});
+
+test('plan: a still picture is drawn the way Windows draws it (its fit and background colour)', () => {
+  const screens = [{ displayId: 1, item: null, live: false }, { displayId: 2, item: null, live: false }];
+  const windowsWallpaper = (id) => (id === 1 ? { file: 'C:\\table.png', url: 'file:///C:/table.png', mtimeMs: 7 } : null);
+  // "Fit" in Windows Settings with a black background (what William uses).
+  const plan = buildLivePlan({ screens, defaultItem: null, overlay: new Set([1, 2]), staticFit: 'fit', background: '#000000', windowsWallpaper });
+  const pic = plan.byDisplay.get(1);
+  assert.equal(pic.fit, 'contain', 'not stretched to fill the screen');
+  assert.equal(pic.bg, '#000000');
+  assert.match(pic.id, /contain-#000000$/);
+  // A solid colour background is shown as that colour, not a made-up gradient.
+  assert.equal(plan.byDisplay.get(2).kind, 'plain');
+  assert.equal(plan.byDisplay.get(2).bg, '#000000');
+  // Changing the fit in Windows gives a new id, so the window is redrawn.
+  const fill = buildLivePlan({ screens, defaultItem: null, overlay: new Set([1]), staticFit: 'fill', background: '#000000', windowsWallpaper });
+  assert.notEqual(fill.byDisplay.get(1).id, pic.id);
+  assert.equal(fill.byDisplay.get(1).fit, 'cover');
+  const tile = buildLivePlan({ screens, defaultItem: null, overlay: new Set([1]), staticFit: 'tile', background: 'nonsense', windowsWallpaper });
+  assert.equal(tile.byDisplay.get(1).fit, 'tile');
+  assert.equal(tile.byDisplay.get(1).bg, undefined);
 });
 
 // ---- The card -----------------------------------------------------------------------------

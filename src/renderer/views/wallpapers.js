@@ -198,7 +198,7 @@
   DW.openWallpaperDetails = openDetails;
 
   function fitLabel(f) {
-    return { fill: 'Fill (recommended)', fit: 'Fit', stretch: 'Stretch', center: 'Center', tile: 'Tile', span: 'Span across monitors' }[f] || f;
+    return { fill: 'Fill', fit: 'Fit', stretch: 'Stretch', center: 'Center', tile: 'Tile', span: 'Span across monitors' }[f] || f;
   }
 
   // ---- Page -------------------------------------------------------------------------------

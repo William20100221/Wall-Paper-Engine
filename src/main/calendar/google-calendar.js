@@ -2,14 +2,15 @@
  * Driftwall - Windows personalization app
  * Copyright (c) 2026 William (William20100221). Licensed under the MIT License.
  *
- * calendar/google-calendar.js - reads your calendars and upcoming events from
- * the Google Calendar API (read-only) and turns them into a simple agenda.
+ * calendar/google-calendar.js - reads your calendars, this week's and upcoming
+ * events, and a few of your Google Calendar settings (first day of the week,
+ * 24-hour time) from the Google Calendar API (read-only).
  */
 'use strict';
 
 const API = 'https://www.googleapis.com/calendar/v3';
 const REQUEST_TIMEOUT_MS = 30 * 1000;
-const MAX_EVENTS = 150;
+const MAX_EVENTS = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Google Calendar's own event colours (the "colorId" of an event). */
@@ -169,26 +170,60 @@ function chosenCalendars(calendars, choices = {}) {
   return calendars.filter((c) => (c.id in choices ? Boolean(choices[c.id]) : c.selected));
 }
 
-/** The time window the agenda covers: from now to the end of the last day. */
-function agendaWindow(now, daysAhead) {
+/** The start of the week that `now` is in. weekStart: 0 = Sunday, 1 = Monday, 6 = Saturday. */
+function startOfWeek(now, weekStart = 0) {
   const d = new Date(now);
-  const startOfToday = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.max(1, Math.min(31, Math.round(Number(daysAhead) || 7)));
-  const end = new Date(startOfToday);
-  end.setDate(end.getDate() + days);
-  // Google filters timeMin by an event's END time, so events that are on
-  // right now are still included.
-  return { timeMin: now, timeMax: end.getTime() };
+  const ws = [0, 1, 6].includes(Number(weekStart)) ? Number(weekStart) : 0;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() - ws + 7) % 7)).getTime();
 }
 
 /**
- * Downloads the agenda: every chosen calendar's events, merged and sorted.
- * One calendar failing (for example an old shared calendar) does not stop the rest.
- * @returns {Promise<{calendars: object[], events: object[], problems: string[]}>}
+ * The time window to download: from the start of this week (so the week view
+ * can show what already happened) to the end of the last day the calendar shows.
+ */
+function agendaWindow(now, daysAhead, weekStart = 0) {
+  const d = new Date(now);
+  const days = Math.max(7, Math.min(31, Math.round(Number(daysAhead) || 7)));
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+  // Google filters timeMin by an event's END time, so events that are on
+  // right now are included too.
+  return { timeMin: startOfWeek(now, weekStart), timeMax: end };
+}
+
+/**
+ * Your Google Calendar settings that change how the week looks.
+ * @returns {Promise<{weekStart: number, hour24: boolean|null, hideWeekends: boolean}>}
+ */
+async function getPrefs(accessToken, fetchImpl = globalThis.fetch) {
+  const body = await getJson(`${API}/users/me/settings?maxResults=250&fields=items(id,value)`, accessToken, fetchImpl);
+  const map = {};
+  for (const it of Array.isArray(body.items) ? body.items : []) if (it && it.id) map[it.id] = String(it.value);
+  const ws = Number(map.weekStart);
+  return {
+    weekStart: [0, 1, 6].includes(ws) && map.weekStart !== undefined ? ws : 0,
+    hour24: map.format24HourTime === 'true' ? true : map.format24HourTime === 'false' ? false : null,
+    hideWeekends: map.hideWeekends === 'true',
+  };
+}
+
+const DEFAULT_PREFS = Object.freeze({ weekStart: 0, hour24: null, hideWeekends: false });
+
+/**
+ * Downloads everything the calendar shows: every chosen calendar's events,
+ * merged and sorted, and your week settings. One calendar failing (for
+ * example an old shared calendar) does not stop the rest.
+ * @returns {Promise<{calendars: object[], events: object[], problems: string[], prefs: object}>}
  */
 async function fetchAgenda({ accessToken, choices, daysAhead, now = Date.now(), fetchImpl = globalThis.fetch }) {
-  const calendars = await listCalendars(accessToken, fetchImpl);
-  const range = agendaWindow(now, daysAhead);
+  const [calendars, prefs] = await Promise.all([
+    listCalendars(accessToken, fetchImpl),
+    // Nice to have: without it, weeks start on Sunday and times use this PC's format.
+    getPrefs(accessToken, fetchImpl).catch((err) => {
+      if (['unauthorized', 'api_disabled', 'network'].includes(err.code)) throw err;
+      return { ...DEFAULT_PREFS };
+    }),
+  ]);
+  const range = agendaWindow(now, daysAhead, prefs.weekStart);
   const chosen = chosenCalendars(calendars, choices);
   const problems = [];
   const lists = await Promise.all(chosen.map(async (cal) => {
@@ -201,18 +236,18 @@ async function fetchAgenda({ accessToken, choices, daysAhead, now = Date.now(), 
       return [];
     }
   }));
-  return { calendars, events: mergeEvents(lists.flat(), now), problems };
+  return { calendars, events: mergeEvents(lists.flat(), range.timeMin), problems, prefs };
 }
 
 /**
  * Sorts events (all-day first on each day, then by time), drops ones that
- * have ended, and removes the same meeting appearing in two calendars.
+ * ended before `from`, and removes the same meeting appearing in two calendars.
  */
-function mergeEvents(events, now = Date.now()) {
+function mergeEvents(events, from = Date.now()) {
   const seen = new Set();
   const out = [];
   const sorted = events
-    .filter((e) => e.end > now || (e.end === e.start && e.start >= now))
+    .filter((e) => e.end > from || (e.end === e.start && e.start >= from))
     .sort((a, b) => a.start - b.start || Number(b.allDay) - Number(a.allDay) || a.end - b.end || a.title.localeCompare(b.title));
   for (const e of sorted) {
     const key = `${e.uid}|${e.start}`;
@@ -232,6 +267,9 @@ module.exports = {
   mergeEvents,
   chosenCalendars,
   agendaWindow,
+  startOfWeek,
+  getPrefs,
+  DEFAULT_PREFS,
   CalendarApiError,
   EVENT_COLORS,
   ENABLE_API_URL,

@@ -47,6 +47,8 @@
     item = newItem;
     options = newOptions || {};
     stage.dataset.fit = item.fit || options.fit || 'cover';
+    // The Windows background colour shows around a picture that doesn't fill the screen.
+    stage.style.backgroundColor = item.still && item.bg ? item.bg : '';
     layer = document.createElement('div');
     layer.className = 'layer';
     stage.appendChild(layer);
@@ -75,13 +77,19 @@
         Object.assign(img.style, {
           left: `${item.span.left}px`, top: `${item.span.top}px`, width: `${item.span.width}px`, height: `${item.span.height}px`, objectFit: 'cover',
         });
+      } else if (item.still && (item.fit === 'center' || item.fit === 'tile')) {
+        // Windows draws "Center" and "Tile" pictures at their real size in pixels.
+        img.addEventListener('load', () => placeActualSize(img, item));
       }
       // Slow motion effects only make sense for still pictures.
       if (item.kind === 'image' && !item.still && options.motion && options.motion !== 'none') img.className = `motion-${options.motion}`;
       layer.appendChild(img);
     } else if (item.kind === 'plain') {
-      // The Windows background is a solid colour: show a calm gradient.
-      layer.appendChild(Object.assign(document.createElement('div'), { className: 'plain' }));
+      // The Windows background is a solid colour (or the picture is missing).
+      const plain = Object.assign(document.createElement('div'), { className: 'plain' });
+      // With a known Windows background colour, show exactly that colour.
+      if (item.bg) plain.style.background = item.bg;
+      layer.appendChild(plain);
     } else if (item.kind === 'scene') {
       const canvas = document.createElement('canvas');
       layer.appendChild(canvas);
@@ -96,6 +104,24 @@
     }
     applyMouseEffects();
     setPaused(paused);
+  }
+
+  /** "Center" and "Tile": one picture pixel per screen pixel, like Windows. */
+  function placeActualSize(img, it) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = img.naturalWidth / dpr;
+    const h = img.naturalHeight / dpr;
+    if (!w || !h) return;
+    if (it.fit === 'center') {
+      Object.assign(img.style, {
+        inset: 'auto', left: `calc(50% - ${w / 2}px)`, top: `calc(50% - ${h / 2}px)`, width: `${w}px`, height: `${h}px`, objectFit: 'fill',
+      });
+    } else {
+      img.style.visibility = 'hidden';
+      Object.assign(img.parentNode.style, {
+        backgroundImage: `url(${JSON.stringify(it.url)})`, backgroundRepeat: 'repeat', backgroundSize: `${w}px ${h}px`, backgroundPosition: '0 0',
+      });
+    }
   }
 
   function applyOptions(newOptions) {

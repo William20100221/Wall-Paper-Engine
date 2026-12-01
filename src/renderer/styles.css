@@ -564,6 +564,9 @@ button.monitor-box:hover { border-color: var(--accent); }
 .cal-preview { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: linear-gradient(160deg, #1d2440, #0b0d16 70%); border: 1px solid var(--border); }
 .cal-preview-bg, .cal-preview-bg > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; }
 .cal-preview-screen { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; }
+.cal-preview-taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: rgba(20, 22, 30, 0.82); }
+.cal-preview-icon { position: absolute; width: 44px; height: 44px; margin-left: 14px; border-radius: 8px; background: rgba(255, 255, 255, 0.28); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); z-index: 20; }
+.cal-preview-icon::after { content: ""; position: absolute; left: -10px; right: -10px; top: 52px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.35); }
 .cal-avatar { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 17px; }
 .cal-agenda { padding: 0 20px 16px; max-height: 420px; overflow: auto; }
 .cal-agenda-group + .cal-agenda-group { margin-top: 12px; }
