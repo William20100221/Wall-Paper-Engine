@@ -50,15 +50,15 @@ It ships with 6 original wallpapers, 4 animated scenes and 2 cursor sets (Midnig
 ## Get started (no coding needed)
 
 **Option A: ready-made app**
-1. Get `Driftwall-0.1.0-win.zip` from the [Releases page](https://github.com/William20100221/Wall-Paper-Engine/releases) (or from the `release` folder after running `build.cmd`).
-2. Right-click the zip, choose **Extract All**, open the folder and double-click **Driftwall.exe**.
+1. Open the [latest release](https://github.com/William20100221/Wall-Paper-Engine/releases/latest) and download `Driftwall-Setup-<version>-x64.exe` (most PCs) or `-arm64.exe` (ARM PCs such as Snapdragon). There are also zips if you'd rather not install anything.
+2. Run the installer. For a zip: right-click it, choose **Extract All**, open the folder and double-click **Driftwall.exe**.
 3. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway** (the app is not code-signed yet).
 
 **Option B: run from this folder**
 - Double-click **`run.cmd`**. The first time it installs Node.js and the app's packages, then starts Driftwall.
 - Double-click **`build.cmd`** to make your own installer and zip in the `release` folder.
 - Double-click **`update.cmd`** to download the newest code from GitHub (this replaces local changes).
-- Double-click **`publish-release.cmd`** to upload the built zip to GitHub Releases so others can download it.
+- Releases are built automatically: when a version tag such as `v0.3.0` is pushed, GitHub builds the installers and zips for x64 and ARM64 and publishes them (see `.github/workflows/release.yml`). `publish-release.cmd` can still upload zips you built yourself.
 
 ## Using AI Studio safely
 
