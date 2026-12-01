@@ -5,6 +5,10 @@ wallpaper. The card updates by itself every 5 minutes, after your PC wakes
 up, and when you press **Refresh**. It works over still pictures and live
 wallpapers, on your main monitor or on all of them.
 
+<p align="center">
+  <img src="screenshots/calendar-desktop.jpg" width="720" alt="The calendar card on a live wallpaper">
+</p>
+
 Driftwall only asks Google for **read-only** access
 (`calendar.readonly`): it can see your calendars, but it can never add,
 change or delete anything.
@@ -65,6 +69,10 @@ just keep seeing the *"Google hasn't verified this app"* page when you sign
 in, where you click **Continue**. Then sign in once more in Driftwall.
 
 ## Options
+
+<p align="center">
+  <img src="screenshots/calendar-page.png" width="720" alt="The Calendar page in Driftwall">
+</p>
 
 - **Corner**: top right (default, away from desktop icons), top left, bottom
   right or bottom left. The card never goes under the taskbar.
