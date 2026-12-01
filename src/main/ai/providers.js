@@ -57,6 +57,26 @@ function friendlyError(status, providerMessage, providerName) {
   return `${providerName} returned an error (${status}).${detail}`;
 }
 
+/**
+ * The real type of an image from its first bytes. Services don't always say
+ * (or say it right), and a JPEG saved as ".png" confuses some programs.
+ */
+function sniffImageType(buf, fallback = 'image/png') {
+  if (!buf || buf.length < 12) return fallback;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (buf.toString('ascii', 0, 4) === 'GIF8') return 'image/gif';
+  return fallback;
+}
+
+/** Wraps image bytes in the result shape, with the type taken from the bytes. */
+function imageResult(data, mimeType, revisedPrompt) {
+  const out = { data, mimeType: sniffImageType(data, mimeType || 'image/png') };
+  if (revisedPrompt) out.revisedPrompt = revisedPrompt;
+  return out;
+}
+
 async function readError(res) {
   try {
     const body = await res.json();
@@ -91,6 +111,10 @@ async function generateOpenAI({ apiKey, baseUrl, model, prompt, kind, reference,
   const headers = { Authorization: `Bearer ${apiKey}` };
   let res;
 
+  if (reference && /^dall-e/i.test(model)) {
+    throw new AiError(`${model} can't use a reference picture. Remove the picture, or choose gpt-image-1 in Settings > AI keys.`);
+  }
+
   if (reference) {
     const form = new FormData();
     form.append('model', model);
@@ -122,11 +146,11 @@ async function generateOpenAI({ apiKey, baseUrl, model, prompt, kind, reference,
   if (!res.ok) throw new AiError(friendlyError(res.status, await readError(res), providerName), res.status);
   const json = await res.json();
   const first = json?.data?.[0];
-  if (first?.b64_json) return { data: Buffer.from(first.b64_json, 'base64'), mimeType: 'image/png', revisedPrompt: first.revised_prompt };
+  if (first?.b64_json) return imageResult(Buffer.from(first.b64_json, 'base64'), 'image/png', first.revised_prompt);
   if (first?.url) {
     const img = await withTimeout(fetchImpl, first.url, {});
     if (!img.ok) throw new AiError('The image was made but could not be downloaded.');
-    return { data: Buffer.from(await img.arrayBuffer()), mimeType: img.headers.get('content-type') || 'image/png' };
+    return imageResult(Buffer.from(await img.arrayBuffer()), img.headers.get('content-type'));
   }
   throw new AiError(`${providerName} did not send back an image.`);
 }
@@ -153,7 +177,7 @@ async function generateGemini({ apiKey, model, prompt, kind, reference, fetchImp
   const outParts = json?.candidates?.[0]?.content?.parts || [];
   for (const p of outParts) {
     const inline = p.inlineData || p.inline_data;
-    if (inline?.data) return { data: Buffer.from(inline.data, 'base64'), mimeType: inline.mimeType || inline.mime_type || 'image/png' };
+    if (inline?.data) return imageResult(Buffer.from(inline.data, 'base64'), inline.mimeType || inline.mime_type);
   }
   const blocked = json?.promptFeedback?.blockReason;
   if (blocked) throw new AiError(`Google Gemini declined this prompt (${blocked}). Try rewording it.`);
@@ -192,4 +216,4 @@ async function generateImage(req) {
   }
 }
 
-module.exports = { PROVIDERS, generateImage, friendlyError, AiError };
+module.exports = { PROVIDERS, generateImage, friendlyError, sniffImageType, AiError };

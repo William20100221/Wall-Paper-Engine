@@ -223,6 +223,7 @@
     let instance = null;
     let raf = 0;
     let paused = false;
+    let stopped = false;
     let lastFrame = 0;
     let clock = 0; // scene time, which stops while paused
     let lastNow = performance.now();
@@ -243,10 +244,10 @@
     }
 
     function frame(now) {
+      if (paused || stopped) { raf = 0; return; } // no more frames until play
       raf = requestAnimationFrame(frame);
       const delta = (now - lastNow) / 1000;
       lastNow = now;
-      if (paused) return;
       clock += Math.min(delta, 0.25);
       if (now - lastFrame < 1000 / fps() - 2) return;
       lastFrame = now;
@@ -262,7 +263,17 @@
     instance.draw(ctx, 0);
     raf = requestAnimationFrame(frame);
     return {
-      setPaused(p) { paused = Boolean(p); },
+      /** Paused scenes stop asking for frames, so they use no CPU at all. */
+      setPaused(p) {
+        paused = Boolean(p);
+        if (paused) {
+          if (raf) cancelAnimationFrame(raf);
+          raf = 0;
+        } else if (!raf && !stopped) {
+          lastNow = performance.now(); // don't jump ahead by the paused time
+          raf = requestAnimationFrame(frame);
+        }
+      },
       setFps(v) { opts.fps = v; },
       /** x, y: 0..1 across the screen, or null to turn mouse effects off. */
       setPointer(x, y) {
@@ -272,7 +283,7 @@
         target.x = x;
         target.y = y;
       },
-      stop() { cancelAnimationFrame(raf); },
+      stop() { stopped = true; cancelAnimationFrame(raf); raf = 0; },
     };
   }
 

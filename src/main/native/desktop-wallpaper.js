@@ -121,10 +121,17 @@ function listMonitors() {
 /**
  * Sets each monitor's picture again. Used to repaint the desktop after a live
  * wallpaper closes without losing different pictures on different monitors.
+ * A picture that was deleted is skipped instead of stopping the others.
+ * @returns {number} how many monitors were repainted
  */
 function reapplyWallpapers(monitors) {
-  withWallpaperObject((call) => {
-    for (const m of monitors) if (m.wallpaper) call('SetWallpaper', m.id, m.wallpaper);
+  return withWallpaperObject((call) => {
+    let done = 0;
+    for (const m of monitors) {
+      if (!m.wallpaper) continue;
+      try { call('SetWallpaper', m.id, m.wallpaper); done++; } catch { /* missing file */ }
+    }
+    return done;
   });
 }
 

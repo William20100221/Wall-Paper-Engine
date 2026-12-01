@@ -161,19 +161,32 @@
     h('div', { class: 'card' }, DW.icon('upload'), h('h3', null, 'Drop to add to your library'),
       h('p', { class: 'muted' }, 'Pictures, GIFs, videos, web pages, .cur / .ani cursors or cursor pack folders')));
   document.body.appendChild(overlay);
+  // These listeners run in the "capture" phase, before the page's own drop
+  // boxes (the AI reference picture, the cursor maker) see the event. That way
+  // the overlay always goes away after a drop, and a file dropped on one of
+  // those boxes is left to that box instead of also being added to the library.
   let dragDepth = 0;
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-  window.addEventListener('dragenter', (e) => { if (!hasFiles(e) || DW.dropHandledByPage) return; dragDepth++; overlay.classList.add('show'); });
-  window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) overlay.classList.remove('show'); });
-  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
-  window.addEventListener('drop', (e) => {
+  const onPageDropzone = (e) => e.target instanceof Element && Boolean(e.target.closest('.dropzone'));
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth++;
+    overlay.classList.toggle('show', !onPageDropzone(e));
+  }, true);
+  window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) overlay.classList.remove('show'); }, true);
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
     e.preventDefault();
+    overlay.classList.toggle('show', !onPageDropzone(e));
+  }, true);
+  window.addEventListener('drop', (e) => {
     dragDepth = 0;
     overlay.classList.remove('show');
-    if (DW.dropHandledByPage) return;
-    const paths = [...e.dataTransfer.files].map((f) => DW.api.pathForFile(f)).filter(Boolean);
+    if (onPageDropzone(e)) return; // the drop box handles it
+    e.preventDefault();
+    const paths = [...(e.dataTransfer?.files || [])].map((f) => DW.api.pathForFile(f)).filter(Boolean);
     if (paths.length) DW.importPaths(paths);
-  });
+  }, true);
 
   /** Imports files and reports what happened. */
   DW.importPaths = async (paths) => {

@@ -218,7 +218,11 @@
             'aria-label': `${provider.name} API key`, oninput: (e) => { ui.keyDraft = e.target.value; },
           }),
           h('button', {
-            class: 'btn primary', onclick: (e) => DW.run(async () => { await DW.api.ai.setKey(provider.id, ui.keyDraft); ui.keyDraft = ''; }, { button: e.currentTarget, success: 'Key saved on this PC' }),
+            class: 'btn primary', onclick: (e) => DW.run(async () => {
+              if (!ui.keyDraft.trim()) throw new Error('Paste your API key into the box first.');
+              await DW.api.ai.setKey(provider.id, ui.keyDraft);
+              ui.keyDraft = '';
+            }, { button: e.currentTarget, success: 'Key saved on this PC' }),
           }, 'Save')),
         h('p', { class: 'subtle' }, 'Your key is encrypted and stays on this PC. It is only sent to ', provider.name, '. ',
           provider.keyUrl ? h('a', { onclick: () => DW.api.openExternal(provider.keyUrl) }, 'Get a key ', DW.icon('external', 'inline')) : null,
@@ -291,14 +295,12 @@
           ], ui.referenceMode, (v) => { ui.referenceMode = v; ui.promptOverride = null; DW.refresh(); })))
       : h('div', {
         class: 'dropzone', onclick: () => input.click(),
-        ondragenter: () => { DW.dropHandledByPage = true; },
         ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
-        ondragleave: (e) => { e.currentTarget.classList.remove('over'); DW.dropHandledByPage = false; },
+        ondragleave: (e) => { e.currentTarget.classList.remove('over'); },
         ondrop: async (e) => {
           e.preventDefault();
-          DW.dropHandledByPage = false;
           const f = e.dataTransfer.files[0];
-          if (f) { await DW.run(() => readReference(f)); DW.refresh(); }
+          if (f) { await DW.run(() => readReference(f)); ui.promptOverride = null; DW.refresh(); }
         },
       }, DW.icon('upload'), h('b', null, 'Add a reference picture'), h('span', { class: 'subtle' }, 'Optional. A photo, a sketch, or a style you like.'));
 

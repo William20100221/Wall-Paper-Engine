@@ -47,7 +47,10 @@ app.setAppUserModelId('io.github.william20100221.driftwall');
 app.setName(APP_NAME);
 
 // Only one copy of Driftwall should run; a second launch focuses the first.
-if (!app.requestSingleInstanceLock()) {
+// The second copy must not start anything itself: it would put its own live
+// wallpaper windows on the desktop and save its stale settings over ours.
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
   app.quit();
 }
 
@@ -430,7 +433,7 @@ function registerIpc() {
     const filters = kind === 'cursor'
       ? [{ name: 'Cursors', extensions: ['cur', 'ani', 'inf'] }]
       : [
-        { name: 'Wallpapers', extensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp', 'avif', 'jfif', 'gif', 'mp4', 'webm', 'm4v', 'mkv', 'html', 'htm'] },
+        { name: 'Wallpapers', extensions: ['jpg', 'jpeg', 'png', 'bmp', 'webp', 'avif', 'jfif', 'gif', 'mp4', 'webm', 'm4v', 'ogv', 'mkv', 'html', 'htm'] },
         { name: 'All files', extensions: ['*'] },
       ];
     const res = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'], filters });
@@ -442,7 +445,7 @@ function registerIpc() {
   handle('library:pickCursorFolder', async () => {
     const res = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'], title: 'Choose a cursor pack folder' });
     if (res.canceled) return { added: [], sets: [], errors: [] };
-    const out = library.importPaths(res.filePaths);
+    const out = library.importPaths(res.filePaths, { cursorFolders: true });
     broadcastState();
     return out;
   });
@@ -613,7 +616,7 @@ function registerIpc() {
     if (section === 'general' && 'launchAtLogin' in (patch || {})) {
       app.setLoginItemSettings({ openAtLogin: Boolean(patch.launchAtLogin), args: ['--hidden'] });
     }
-    if (section === 'slideshow' || section === 'schedule') automation.reset();
+    if (section === 'slideshow' || section === 'schedule') automation.reset(section, patch);
     broadcastState();
     return { turnedOff };
   });
@@ -627,7 +630,8 @@ function registerIpc() {
     return status;
   });
   handle('ai:buildPrompt', (opts) => prompts.buildPrompt(opts || {}));
-  handle('ai:generate', async (opts) => {
+  handle('ai:generate', async (opts = {}) => {
+    opts = opts || {};
     const s = settings.get().ai;
     const provider = opts.provider || s.provider;
     const model = provider === 'openai' ? s.openaiModel : provider === 'gemini' ? s.geminiModel : s.compatibleModel;
@@ -675,8 +679,9 @@ function registerIpc() {
     if (!r) throw new Error('That image is no longer available. Please generate it again.');
     const ext = r.mimeType === 'image/jpeg' ? '.jpg' : r.mimeType === 'image/webp' ? '.webp' : '.png';
     const item = library.addBuffer(r.data, { kind: 'image', ext, name: String(name || 'AI wallpaper').slice(0, 80), prompt: r.prompt });
-    if (apply) await applyItem(library.get(item.id));
+    // Show it in the library first, so it is there even if applying fails.
     broadcastState();
+    if (apply) await applyItem(library.get(item.id));
     return item;
   });
 }
@@ -685,9 +690,7 @@ function registerIpc() {
 // Startup and shutdown
 // ---------------------------------------------------------------------------
 
-app.on('second-instance', showMainWindow);
-
-app.whenReady().then(async () => {
+async function start() {
   const dataDir = app.getPath('userData');
   settings = new SettingsStore(dataDir);
   library = new Library(dataDir, ASSETS);
@@ -718,7 +721,12 @@ app.whenReady().then(async () => {
   }
   live.sync().catch((e) => log(`restore live: ${e.message}`));
   automation.start();
-});
+}
+
+if (isPrimaryInstance) {
+  app.on('second-instance', showMainWindow);
+  app.whenReady().then(start).catch((e) => log(`start: ${e.stack || e.message}`));
+}
 
 app.on('before-quit', () => {
   quitting = true;
@@ -726,7 +734,7 @@ app.on('before-quit', () => {
   // Close live windows and repaint the normal wallpaper so nothing is left behind.
   live?.shutdown();
   mediaHelper.dispose();
-  settings?.saveNow();
+  try { settings?.saveNow(); } catch (e) { log(`save settings: ${e.message}`); }
 });
 
 // Keep running when the window closes; the tray icon is how you quit.

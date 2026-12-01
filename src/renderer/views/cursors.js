@@ -325,7 +325,17 @@
       loose.length ? h('div', { class: 'role-list' }, loose.map((i) => h('div', { class: 'role-row' }, tile(i),
         h('div', { class: 'grow' }, h('div', { class: 'title' }, i.name), h('div', { class: 'desc' }, i.role ? roleInfo(i.role).label : 'Not assigned', i.source === 'ai' ? ' · AI' : '')),
         h('button', { class: 'btn sm tonal', title: `Use as ${i.role ? roleInfo(i.role).label : 'normal pointer'}`, onclick: () => putInSet(i, i.role || 'Arrow', null, true) }, 'Use'),
-        i.source !== 'builtin' ? h('button', { class: 'btn ghost icon sm', title: 'Delete', onclick: () => DW.run(() => DW.api.library.remove(i.id)) }, DW.icon('trash')) : null)))
+        i.source !== 'builtin' ? h('button', {
+          class: 'btn ghost icon sm', title: 'Delete',
+          onclick: async () => {
+            const ok = await DW.confirm({
+              title: 'Delete this cursor?',
+              message: `"${i.name}" will be removed from your library and from any cursor set that uses it.`,
+              confirmLabel: 'Delete', danger: true,
+            });
+            if (ok) DW.run(() => DW.api.library.remove(i.id), { success: 'Deleted' });
+          },
+        }, DW.icon('trash')) : null)))
         : h('p', { class: 'muted' }, 'No cursor files yet.'));
   }
 

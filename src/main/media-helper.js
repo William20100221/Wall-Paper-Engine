@@ -15,6 +15,8 @@ const { BrowserWindow } = require('electron');
 
 let win = null;
 let ready = null;
+/** A picture or video that never finishes loading must not leave the app waiting forever. */
+const TIMEOUT_MS = 20000;
 
 function helperWindow() {
   if (win && !win.isDestroyed()) return ready;
@@ -29,14 +31,25 @@ function helperWindow() {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  ready = win.loadFile(path.join(__dirname, '..', 'helper', 'helper.html')).then(() => win);
+  ready = win.loadFile(path.join(__dirname, '..', 'helper', 'helper.html')).then(() => win, (err) => {
+    dispose(); // try again with a fresh window next time
+    throw err;
+  });
   return ready;
 }
 
 async function run(fnName, ...args) {
   const w = await helperWindow();
   const code = `window.${fnName}(${args.map((a) => JSON.stringify(a)).join(',')})`;
-  return w.webContents.executeJavaScript(code, true);
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Reading that file took too long.')), TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([w.webContents.executeJavaScript(code, true), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

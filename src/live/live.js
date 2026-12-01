@@ -59,6 +59,7 @@
       v.volume = clampVolume(options.volume);
       v.addEventListener('error', () => report(VIDEO_ERRORS[v.error && v.error.code] || 'The video could not be played.'));
       v.src = item.url;
+      v.defaultPlaybackRate = options.speed || 1; // survives the video (re)loading
       v.playbackRate = options.speed || 1;
       layer.appendChild(v);
       v.play().catch(() => { /* autoplay is allowed in Electron; errors arrive via the error event */ });
@@ -93,6 +94,7 @@
     if (v) {
       v.muted = options.muted !== false;
       v.volume = clampVolume(options.volume);
+      v.defaultPlaybackRate = options.speed || 1;
       v.playbackRate = options.speed || 1;
     }
     const img = stage.querySelector('img');
@@ -143,6 +145,8 @@
         layer.appendChild(c);
       } else if (img) {
         img.style.visibility = '';
+        // Paused before the GIF finished loading: freeze it once it has.
+        if (paused && !img.complete) img.addEventListener('load', () => { if (paused) setPaused(true); }, { once: true });
       }
     }
   }

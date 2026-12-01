@@ -73,10 +73,18 @@ class Automation {
     this.timer = null;
   }
 
-  /** Call after the user changes automation settings. */
-  reset() {
-    this.lastSlideAt = Date.now();
-    this.lastPeriod = null;
+  /**
+   * Call after the user changes automation settings.
+   * @param {'slideshow'|'schedule'} [section] what changed (both if left out)
+   * @param {object} [patch] the changed values
+   */
+  reset(section, patch = {}) {
+    // Adding a picture to the slideshow must not restart its timer, and
+    // slideshow changes must not re-apply the day / night wallpaper.
+    if (!section || (section === 'slideshow' && ('enabled' in patch || 'intervalMinutes' in patch))) {
+      this.lastSlideAt = Date.now();
+    }
+    if (!section || section === 'schedule') this.lastPeriod = null;
     this.tick().catch((e) => this.log(`automation: ${e.message}`));
   }
 
@@ -97,29 +105,28 @@ class Automation {
 
     if (s.slideshow.enabled && s.slideshow.itemIds.length) {
       const due = now.getTime() - this.lastSlideAt >= Math.max(1, s.slideshow.intervalMinutes) * 60 * 1000;
-      if (due) {
-        const ids = s.slideshow.itemIds;
-        const idx = nextSlideIndex(ids.length, s.slideshow.lastIndex, s.slideshow.shuffle);
-        const item = this.getItem(ids[idx]);
-        this.lastSlideAt = now.getTime();
-        this.updateSettings('slideshow', { lastIndex: idx });
-        if (item) await this.applyItem(item, 'slideshow');
-      }
+      if (due) await this.showNextSlide(now);
     }
   }
 
-  /** Jumps to the next slideshow wallpaper right now (tray menu / button). */
+  /** Puts the next slideshow wallpaper on the desktop. */
+  async showNextSlide(now = new Date()) {
+    const s = this.getSettings().slideshow;
+    const ids = s.itemIds;
+    if (!ids.length) return;
+    const idx = nextSlideIndex(ids.length, s.lastIndex, s.shuffle);
+    const item = this.getItem(ids[idx]);
+    this.lastSlideAt = now.getTime();
+    this.updateSettings('slideshow', { lastIndex: idx });
+    if (item) await this.applyItem(item, 'slideshow');
+  }
+
+  /**
+   * Jumps to the next slideshow wallpaper right now (tray menu / button).
+   * Works even when the slideshow is off, and never turns it on.
+   */
   async nextSlide() {
-    this.lastSlideAt = 0;
-    const s = this.getSettings();
-    if (!s.slideshow.itemIds.length) return;
-    const wasEnabled = s.slideshow.enabled;
-    if (!wasEnabled) s.slideshow.enabled = true; // temporarily, for this one tick
-    try {
-      await this.tick();
-    } finally {
-      if (!wasEnabled) s.slideshow.enabled = false;
-    }
+    await this.showNextSlide();
   }
 }
 

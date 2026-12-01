@@ -236,7 +236,7 @@ class LiveWallpaperManager {
       // Web wallpapers can't open pop-ups or navigate the wallpaper window away.
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       win.webContents.on('will-navigate', (e) => e.preventDefault());
-      win.webContents.on('render-process-gone', (_e, details) => this.onCrash(display.id, details));
+      win.webContents.on('render-process-gone', (_e, details) => this.onCrash(display.id, details, win));
       await win.loadFile(path.join(__dirname, '..', 'live', 'live.html'));
       win.webContents.send('live:command', { type: 'load', item, options: this.playbackOptions() });
 
@@ -277,11 +277,13 @@ class LiveWallpaperManager {
   }
 
   /** A wallpaper page crashed: bring it back, unless it keeps crashing. */
-  onCrash(displayId, details) {
+  onCrash(displayId, details, win) {
     if (details && details.reason === 'clean-exit') return;
-    this.log(`live window crashed on display ${displayId}: ${details && details.reason}`);
     const entry = this.windows.get(displayId);
-    if (entry && !entry.win.isDestroyed()) entry.win.destroy();
+    // Only the window that crashed: a newer one may already show on that monitor.
+    if (!entry || entry.win !== win) return;
+    this.log(`live window crashed on display ${displayId}: ${details && details.reason}`);
+    if (!entry.win.isDestroyed()) entry.win.destroy();
     this.windows.delete(displayId);
     const now = Date.now();
     this.crashes = this.crashes.filter((t) => now - t < 60000);
@@ -387,6 +389,12 @@ class LiveWallpaperManager {
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (!this.windows.size) return;
+      // Windows closed a live window itself (for example when Explorer rebuilt
+      // the desktop layer): put it back.
+      if ([...this.windows.values()].some((e) => e.win.isDestroyed())) {
+        this.sync().catch((e) => this.log(`live window lost: ${e.message}`));
+        return;
+      }
       this.evaluatePause();
       const sig = desktopHost.desktopSignature();
       if (sig && this.desktopSig && sig !== this.desktopSig) {
