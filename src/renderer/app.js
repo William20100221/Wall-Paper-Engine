@@ -19,6 +19,7 @@
     { id: 'wallpapers', label: 'Wallpapers', icon: 'image' },
     { id: 'cursors', label: 'Cursors', icon: 'cursor' },
     { id: 'ai', label: 'AI Studio', icon: 'sparkles' },
+    { id: 'calendar', label: 'Calendar', icon: 'calendar' },
     { id: 'automation', label: 'Automation', icon: 'clock' },
   ];
   const NAV_BOTTOM = [{ id: 'settings', label: 'Settings', icon: 'settings' }];

@@ -5,6 +5,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor
 #stage video, #stage img, #stage .freeze { object-fit: cover; }
 #stage[data-fit="contain"] video, #stage[data-fit="contain"] img { object-fit: contain; }
 #stage[data-fit="stretch"] video, #stage[data-fit="stretch"] img { object-fit: fill; }
+#stage[data-fit="center"] img { object-fit: none; }
+#stage .plain { background: radial-gradient(120% 90% at 80% 10%, #2c3d6b 0%, transparent 60%), linear-gradient(160deg, #141a2e, #0b0d16 70%); }
 #stage canvas { display: block; }
 #stage .freeze { z-index: 2; }
 

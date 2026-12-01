@@ -51,6 +51,19 @@ const DEFAULTS = Object.freeze({
     switchTheme: true, // also flip Windows between light and dark mode
   },
   cursors: { activeSetId: null, size: 32, backup: null },
+  // Google Calendar on the desktop. The sign-in and client secret are not
+  // stored here: they are encrypted in calendar-secrets.json (see secrets.js).
+  calendar: {
+    clientId: '', // the "Desktop app" client from Google Cloud (not a secret)
+    account: '', // the Google account that is signed in, shown in the app
+    showOnDesktop: true,
+    position: 'top-right', // top-right | top-left | bottom-right | bottom-left
+    displays: 'primary', // primary | all
+    daysAhead: 7,
+    size: 'medium', // small | medium | large
+    showTitles: true, // off shows "Busy" instead of event names (for screen sharing)
+    choices: {}, // calendar id -> shown or not; calendars not listed follow Google
+  },
   ai: {
     provider: 'openai', // openai | gemini | compatible
     openaiModel: 'gpt-image-1',

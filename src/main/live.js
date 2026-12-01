@@ -12,6 +12,10 @@
  * This module also handles automatic pausing (full-screen or maximised apps,
  * battery power, locked screen), the mouse parallax effect, error reports from
  * the wallpaper page, and recovers when Explorer restarts.
+ *
+ * The same windows show the Google Calendar card. A monitor with a still
+ * picture gets a window too while the calendar is on (see plan.js); such
+ * "still" windows don't count as a live wallpaper anywhere in the app.
  */
 'use strict';
 
@@ -57,8 +61,9 @@ class LiveWallpaperManager {
   /**
    * @param {object} opts
    * @param {() => object} opts.getSettings returns the current settings object
-   * @param {() => {defaultItem: object|null, byDisplay: Map<number, object>}} opts.getPlan
-   *   which item each monitor should show live (monitors left out show a still picture)
+   * @param {() => {defaultItem: object|null, byDisplay: Map<number, object>, overlayDisplays?: Set<number>}} opts.getPlan
+   *   which item each monitor should show live (monitors left out show a still picture),
+   *   and which monitors show the calendar card
    * @param {(state: object) => void} opts.onStateChange called whenever status changes
    * @param {(msg: string) => void} [opts.log]
    */
@@ -67,8 +72,9 @@ class LiveWallpaperManager {
     this.getPlan = getPlan;
     this.onStateChange = onStateChange || (() => {});
     this.log = log || (() => {});
-    /** @type {Map<number, {win: BrowserWindow, item: object, bounds: object, lastPointer?: string}>} */
+    /** @type {Map<number, {win: BrowserWindow, item: object, bounds: object, overlay: boolean, lastPointer?: string}>} */
     this.windows = new Map();
+    this.calendar = null; // what the calendar card shows (see calendar/service.js)
     this.defaultItem = null;
     this.userPaused = false;
     this.globalPauseReason = null; // 'battery' | 'locked' | null
@@ -113,22 +119,28 @@ class LiveWallpaperManager {
     });
   }
 
+  /** Windows playing a live wallpaper (not the still pictures behind the calendar). */
+  liveEntries() {
+    return [...this.windows.entries()].filter(([, e]) => !e.item.still);
+  }
+
   /** Public status shown in the UI. */
   get state() {
-    const screens = [...this.windows.entries()].map(([displayId, e]) => ({
+    const live = this.liveEntries();
+    const screens = live.map(([displayId, e]) => ({
       displayId: String(displayId), itemId: e.item.id, name: e.item.name, paused: this.isPausedFor(displayId),
     }));
-    const first = this.windows.values().next().value;
     return {
-      running: this.windows.size > 0,
-      item: this.defaultItem || (first ? first.item : null),
+      running: live.length > 0,
+      item: this.defaultItem || (live.length ? live[0][1].item : null),
       screens,
       paused: this.isPaused(),
       userPaused: this.userPaused,
       autoPauseReason: this.autoPauseReason,
       hostMode: this.hostMode,
       error: this.lastError,
-      monitors: this.windows.size,
+      monitors: live.length,
+      calendarMonitors: [...this.windows.values()].filter((e) => e.overlay).length,
     };
   }
 
@@ -138,8 +150,9 @@ class LiveWallpaperManager {
 
   /** True when every live window is paused. */
   isPaused() {
-    if (!this.windows.size) return this.userPaused || Boolean(this.globalPauseReason);
-    return [...this.windows.keys()].every((id) => this.isPausedFor(id));
+    const live = this.liveEntries();
+    if (!live.length) return this.userPaused || Boolean(this.globalPauseReason);
+    return live.every(([id]) => this.isPausedFor(id));
   }
 
   /**
@@ -155,7 +168,7 @@ class LiveWallpaperManager {
   }
 
   async syncNow({ restart = false, skipRefresh = false } = {}) {
-    const { defaultItem, byDisplay } = this.getPlan();
+    const { defaultItem, byDisplay, overlayDisplays = new Set() } = this.getPlan();
     this.defaultItem = defaultItem || null;
     const hadWindows = this.windows.size > 0;
     const wanted = new Map();
@@ -175,11 +188,20 @@ class LiveWallpaperManager {
       }
     }
 
+    // Windows that stay: show or hide the calendar card if that changed.
+    for (const [id, entry] of this.windows) {
+      const overlay = overlayDisplays.has(id);
+      if (overlay !== entry.overlay) {
+        entry.overlay = overlay;
+        this.sendCalendar(id, entry);
+      }
+    }
+
     const errors = [];
     for (const [id, want] of wanted) {
       if (this.windows.has(id)) continue;
       try {
-        await this.createWindowFor(want.display, want.item);
+        await this.createWindowFor(want.display, want.item, overlayDisplays.has(id));
       } catch (err) {
         errors.push(err);
         this.log(`live window for display ${id}: ${err.stack || err.message}`);
@@ -205,7 +227,7 @@ class LiveWallpaperManager {
     if (errors.length && wanted.size && !this.windows.size) throw errors[0];
   }
 
-  async createWindowFor(display, item) {
+  async createWindowFor(display, item, overlay = false) {
     const settings = this.getSettings();
     const win = new BrowserWindow({
       show: false,
@@ -256,8 +278,39 @@ class LiveWallpaperManager {
       if (!win.isDestroyed()) win.destroy();
       throw err;
     }
-    this.windows.set(display.id, { win, item, bounds: { ...display.bounds } });
+    const entry = { win, item, bounds: { ...display.bounds }, overlay };
+    this.windows.set(display.id, entry);
+    if (overlay) this.sendCalendar(display.id, entry);
     if (this.isPausedFor(display.id)) win.webContents.send('live:command', { type: 'pause' });
+  }
+
+  /** New calendar data: update the card on every monitor that shows it. */
+  setCalendar(data) {
+    this.calendar = data || null;
+    for (const [id, entry] of this.windows) if (entry.overlay) this.sendCalendar(id, entry);
+  }
+
+  sendCalendar(displayId, entry) {
+    if (entry.win.isDestroyed()) return;
+    const data = entry.overlay && this.calendar ? { ...this.calendar, insets: this.insetsFor(displayId) } : null;
+    entry.win.webContents.send('live:command', { type: 'calendar', data });
+  }
+
+  /**
+   * How much of the monitor's edges the taskbar covers, so the calendar card
+   * is never hidden behind it.
+   */
+  insetsFor(displayId) {
+    const d = screen.getAllDisplays().find((x) => x.id === displayId);
+    if (!d) return { top: 0, right: 0, bottom: 0, left: 0 };
+    const b = d.bounds;
+    const w = d.workArea || b;
+    return {
+      top: Math.max(0, w.y - b.y),
+      left: Math.max(0, w.x - b.x),
+      bottom: Math.max(0, b.y + b.height - (w.y + w.height)),
+      right: Math.max(0, b.x + b.width - (w.x + w.width)),
+    };
   }
 
   /**
@@ -408,7 +461,7 @@ class LiveWallpaperManager {
 
   /** Mouse parallax: tells each window where the pointer is, about 30 times a second. */
   updatePointerTimer() {
-    const wanted = this.windows.size > 0 && this.getSettings().live.mouseEffects;
+    const wanted = this.liveEntries().length > 0 && this.getSettings().live.mouseEffects;
     if (wanted && !this.pointerTimer) {
       this.pointerTimer = setInterval(() => this.sendPointer(), POINTER_INTERVAL_MS);
     } else if (!wanted && this.pointerTimer) {
@@ -421,7 +474,7 @@ class LiveWallpaperManager {
     let p;
     try { p = screen.getCursorScreenPoint(); } catch { return; }
     for (const [id, entry] of this.windows) {
-      if (entry.win.isDestroyed() || this.isPausedFor(id)) continue;
+      if (entry.win.isDestroyed() || entry.item.still || this.isPausedFor(id)) continue;
       const b = entry.bounds;
       // 0..1 across this monitor; a little beyond when the mouse is on another one.
       const x = Math.max(-0.5, Math.min(1.5, (p.x - b.x) / b.width));

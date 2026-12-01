@@ -4,7 +4,7 @@
  *
  * main.js - the app's "main process": creates the window and tray icon, and
  * connects the user interface (renderer) to the features that need Windows
- * access (wallpapers, cursors, theme, AI requests).
+ * access (wallpapers, cursors, theme, AI requests, Google Calendar).
  *
  * The UI never touches the system directly. It calls the functions exposed
  * in src/preload/preload.js, which arrive here as IPC messages.
@@ -13,8 +13,9 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
 const {
-  app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeTheme, nativeImage, safeStorage, Notification, screen,
+  app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeTheme, nativeImage, safeStorage, Notification, screen, powerMonitor,
 } = require('electron');
 
 const { SettingsStore } = require('./settings');
@@ -34,6 +35,8 @@ const win32 = require('./native/win32');
 const { buildCur, buildAni } = require('./curfile');
 const prompts = require('./ai/prompts');
 const providers = require('./ai/providers');
+const { buildLivePlan } = require('./plan');
+const { CalendarService, POSITIONS: CALENDAR_POSITIONS, SIZES: CALENDAR_SIZES } = require('./calendar/service');
 
 const APP_NAME = 'Driftwall';
 const ROOT = path.join(__dirname, '..', '..');
@@ -64,6 +67,7 @@ let library;
 let secrets;
 let live;
 let automation;
+let calendar;
 let quitting = false;
 let trayHintShown = false;
 const aiResults = new Map(); // temporary AI images waiting to be saved
@@ -112,6 +116,7 @@ function fullState() {
     },
     currentWallpaper: wallpaper.getCurrentWallpaper(),
     secrets: secrets.status(),
+    calendar: calendar.publicState(),
     canSaveKeys: secrets.canPersist(),
     providers: providers.PROVIDERS,
     templates: { wallpaper: prompts.WALLPAPER_TEMPLATES, cursor: prompts.CURSOR_TEMPLATES },
@@ -167,12 +172,88 @@ function desktopPlan() {
   return { defaultItem: defaultLive, screens };
 }
 
-/** The plan in the form the live wallpaper manager wants. */
+/** The plan in the form the live wallpaper manager wants (see plan.js). */
 function livePlan() {
   const plan = desktopPlan();
-  const byDisplay = new Map();
-  for (const x of plan.screens) if (x.item && x.live) byDisplay.set(x.displayId, x.item);
-  return { defaultItem: plan.defaultItem, byDisplay };
+  return buildLivePlan({
+    screens: plan.screens,
+    defaultItem: plan.defaultItem,
+    overlay: calendarDisplays(),
+    staticFit: settings.get().static.fit,
+    windowsWallpaper: windowsWallpaperFor,
+    spanFor: spanRectFor,
+  });
+}
+
+/** For the "span" fit: all monitors together, relative to one monitor (in DIPs). */
+function spanRectFor(displayId) {
+  const all = screen.getAllDisplays();
+  const d = all.find((x) => x.id === displayId);
+  if (!d || all.length < 2) return null;
+  const left = Math.min(...all.map((x) => x.bounds.x));
+  const top = Math.min(...all.map((x) => x.bounds.y));
+  const right = Math.max(...all.map((x) => x.bounds.x + x.bounds.width));
+  const bottom = Math.max(...all.map((x) => x.bounds.y + x.bounds.height));
+  return { left: left - d.bounds.x, top: top - d.bounds.y, width: right - left, height: bottom - top };
+}
+
+/** Monitors that show the Google Calendar card. */
+function calendarDisplays() {
+  if (!calendar || !calendar.wantsOverlay()) return new Set();
+  const all = screen.getAllDisplays().map((d) => d.id);
+  return new Set(settings.get().calendar.displays === 'all' ? all : [screen.getPrimaryDisplay().id]);
+}
+
+/**
+ * The picture Windows itself shows on a monitor (when Driftwall has not set
+ * one), so the calendar can be drawn over the wallpaper you already have.
+ */
+function windowsWallpaperFor(displayId) {
+  if (!win32.available) return null;
+  const candidates = [];
+  try {
+    const d = findDisplay(displayId);
+    const m = d && desktopWallpaper.matchMonitor(desktopWallpaper.listMonitors(), screen.dipToScreenRect(null, d.bounds));
+    if (m && m.wallpaper) candidates.push(m.wallpaper);
+  } catch { /* older Windows: use the single wallpaper below */ }
+  candidates.push(wallpaper.getCurrentWallpaper());
+  // Windows keeps its own copy, which still works if the original was moved.
+  if (process.env.APPDATA) candidates.push(path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper'));
+  for (const file of candidates) {
+    try {
+      if (!file) continue;
+      const st = fs.statSync(file);
+      if (st.isFile() && st.size > 0) return { file, url: pathToFileURL(file).href, mtimeMs: Math.round(st.mtimeMs) };
+    } catch { /* not there */ }
+  }
+  return null;
+}
+
+/** Called whenever the calendar changes: update the card and, if needed, the windows. */
+let calendarSig = '';
+function onCalendarChange() {
+  if (!live) return;
+  live.setCalendar(calendar.overlayData());
+  const sig = [...calendarDisplays()].sort().join(',');
+  if (sig !== calendarSig) {
+    calendarSig = sig;
+    live.sync().catch((e) => log(`calendar windows: ${e.message}`));
+  }
+  broadcastState();
+}
+
+/**
+ * While the calendar is drawn over a still picture, notice when that picture
+ * changes in Windows Settings (or by Windows Spotlight) and follow it.
+ */
+let stillSig = '';
+function watchStillPictures() {
+  setInterval(() => {
+    if (!calendar.wantsOverlay()) { stillSig = ''; return; }
+    const sig = [...livePlan().byDisplay.values()].map((i) => i.id).join('|');
+    if (stillSig && sig !== stillSig) live.sync().catch((e) => log(`calendar windows: ${e.message}`));
+    stillSig = sig;
+  }, 30 * 1000).unref?.();
 }
 
 /**
@@ -675,6 +756,46 @@ function registerIpc() {
     return { id, prompt, revisedPrompt: result.revisedPrompt, dataUrl: `data:${result.mimeType};base64,${result.data.toString('base64')}` };
   });
   handle('ai:clearHistory', () => { settings.update('ai', { history: [] }); broadcastState(); });
+
+  // ---- Google Calendar ----
+  handle('calendar:saveClient', (data) => calendar.saveClient(data || {}));
+  handle('calendar:importClientFile', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose the JSON file you downloaded from Google Cloud',
+      properties: ['openFile'],
+      filters: [{ name: 'Google client file', extensions: ['json'] }],
+    });
+    if (res.canceled) return null;
+    const file = res.filePaths[0];
+    if (fs.statSync(file).size > 64 * 1024) throw new Error('That file is too big to be a Google client file.');
+    return calendar.importClientJson(fs.readFileSync(file, 'utf8'));
+  });
+  handle('calendar:importClientText', (text) => calendar.importClientJson(String(text || '').slice(0, 64 * 1024)));
+  handle('calendar:removeClient', () => calendar.removeClient());
+  handle('calendar:signIn', () => calendar.signIn());
+  handle('calendar:cancelSignIn', () => calendar.cancelSignIn());
+  handle('calendar:signOut', () => calendar.signOut());
+  handle('calendar:refresh', () => calendar.sync());
+  handle('calendar:setOptions', async (patch = {}) => {
+    patch = patch || {};
+    const clean = {};
+    if ('showOnDesktop' in patch) clean.showOnDesktop = Boolean(patch.showOnDesktop);
+    if ('showTitles' in patch) clean.showTitles = Boolean(patch.showTitles);
+    if (CALENDAR_POSITIONS.includes(patch.position)) clean.position = patch.position;
+    if (CALENDAR_SIZES.includes(patch.size)) clean.size = patch.size;
+    if (['primary', 'all'].includes(patch.displays)) clean.displays = patch.displays;
+    if ([1, 3, 7, 14].includes(Number(patch.daysAhead))) clean.daysAhead = Number(patch.daysAhead);
+    if (patch.choices && typeof patch.choices === 'object') {
+      // Only calendars Google listed for this account.
+      const known = new Set(calendar.calendars.map((c) => c.id));
+      const choices = { ...settings.get().calendar.choices };
+      for (const [id, on] of Object.entries(patch.choices)) if (known.has(id)) choices[id] = Boolean(on);
+      clean.choices = choices;
+    }
+    settings.update('calendar', clean);
+    await calendar.settingsChanged(clean);
+    return calendar.publicState();
+  });
   handle('ai:saveWallpaper', async ({ id, name, apply }) => {
     const r = aiResults.get(String(id));
     if (!r) throw new Error('That image is no longer available. Please generate it again.');
@@ -699,6 +820,14 @@ app.whenReady().then(async () => {
   settings = new SettingsStore(dataDir);
   library = new Library(dataDir, ASSETS);
   secrets = new SecretStore(dataDir, safeStorage);
+  calendar = new CalendarService({
+    getSettings: () => settings.get().calendar,
+    updateSettings: (patch) => settings.update('calendar', patch),
+    store: new SecretStore(dataDir, safeStorage, 'calendar-secrets.json'),
+    openExternal: (url) => shell.openExternal(url),
+    onChange: onCalendarChange,
+    log,
+  });
   setupLiveSession(() => settings.get());
   live = new LiveWallpaperManager({ getSettings: () => settings.get(), getPlan: livePlan, onStateChange: () => broadcastState(), log });
   automation = new Automation({
@@ -723,13 +852,22 @@ app.whenReady().then(async () => {
     settings.update('live', { currentItemId: null });
     settings.set('displays', Object.fromEntries(Object.entries(s.displays).filter(([, v]) => !v.live)));
   }
+  live.setCalendar(calendar.overlayData());
+  calendarSig = [...calendarDisplays()].sort().join(',');
   live.sync().catch((e) => log(`restore live: ${e.message}`));
   automation.start();
+  calendar.start();
+  watchStillPictures();
+  // Events may have changed while the PC was asleep or locked.
+  powerMonitor.on('resume', () => calendar.wake());
+  powerMonitor.on('unlock-screen', () => calendar.wake());
 });
 
 app.on('before-quit', () => {
   quitting = true;
   automation?.stop();
+  calendar?.stop();
+  calendar?.cancelSignIn();
   // Close live windows and repaint the normal wallpaper so nothing is left behind.
   live?.shutdown();
   mediaHelper.dispose();

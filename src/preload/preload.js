@@ -71,6 +71,17 @@ contextBridge.exposeInMainWorld('driftwall', {
   automation: {
     nextSlide: () => call('automation:nextSlide'),
   },
+  calendar: {
+    saveClient: (data) => call('calendar:saveClient', data),
+    importClientFile: () => call('calendar:importClientFile'),
+    importClientText: (text) => call('calendar:importClientText', text),
+    removeClient: () => call('calendar:removeClient'),
+    signIn: () => call('calendar:signIn'),
+    cancelSignIn: () => call('calendar:cancelSignIn'),
+    signOut: () => call('calendar:signOut'),
+    refresh: () => call('calendar:refresh'),
+    setOptions: (patch) => call('calendar:setOptions', patch),
+  },
   ai: {
     setKey: (provider, key) => call('secrets:set', provider, key),
     buildPrompt: (opts) => call('ai:buildPrompt', opts),
