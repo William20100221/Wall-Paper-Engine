@@ -280,10 +280,11 @@ class LiveWallpaperManager {
   onCrash(displayId, details, win) {
     if (details && details.reason === 'clean-exit') return;
     const entry = this.windows.get(displayId);
-    // Only the window that crashed: a newer one may already show on that monitor.
-    if (!entry || entry.win !== win) return;
+    // A window that was already replaced (a new wallpaper on that monitor) is
+    // not a crash of the one showing now: leave the new window alone.
+    if (win && (!entry || entry.win !== win)) return;
     this.log(`live window crashed on display ${displayId}: ${details && details.reason}`);
-    if (!entry.win.isDestroyed()) entry.win.destroy();
+    if (entry && !entry.win.isDestroyed()) entry.win.destroy();
     this.windows.delete(displayId);
     const now = Date.now();
     this.crashes = this.crashes.filter((t) => now - t < 60000);

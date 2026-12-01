@@ -88,7 +88,12 @@ class Automation {
     this.tick().catch((e) => this.log(`automation: ${e.message}`));
   }
 
-  async tick(now = new Date()) {
+  /**
+   * @param {Date} [now]
+   * @param {{forceSlide?: boolean}} [opts] forceSlide: show the next slideshow
+   *   wallpaper now, even if the slideshow is off or not due yet
+   */
+  async tick(now = new Date(), { forceSlide = false } = {}) {
     const s = this.getSettings();
 
     if (s.schedule.enabled) {
@@ -103,30 +108,25 @@ class Automation {
       }
     }
 
-    if (s.slideshow.enabled && s.slideshow.itemIds.length) {
-      const due = now.getTime() - this.lastSlideAt >= Math.max(1, s.slideshow.intervalMinutes) * 60 * 1000;
-      if (due) await this.showNextSlide(now);
+    if ((s.slideshow.enabled || forceSlide) && s.slideshow.itemIds.length) {
+      const due = forceSlide || now.getTime() - this.lastSlideAt >= Math.max(1, s.slideshow.intervalMinutes) * 60 * 1000;
+      if (due) {
+        const ids = s.slideshow.itemIds;
+        const idx = nextSlideIndex(ids.length, s.slideshow.lastIndex, s.slideshow.shuffle);
+        const item = this.getItem(ids[idx]);
+        this.lastSlideAt = now.getTime();
+        this.updateSettings('slideshow', { lastIndex: idx });
+        if (item) await this.applyItem(item, 'slideshow');
+      }
     }
   }
 
-  /** Puts the next slideshow wallpaper on the desktop. */
-  async showNextSlide(now = new Date()) {
-    const s = this.getSettings().slideshow;
-    const ids = s.itemIds;
-    if (!ids.length) return;
-    const idx = nextSlideIndex(ids.length, s.lastIndex, s.shuffle);
-    const item = this.getItem(ids[idx]);
-    this.lastSlideAt = now.getTime();
-    this.updateSettings('slideshow', { lastIndex: idx });
-    if (item) await this.applyItem(item, 'slideshow');
-  }
-
-  /**
-   * Jumps to the next slideshow wallpaper right now (tray menu / button).
-   * Works even when the slideshow is off, and never turns it on.
-   */
+  /** Jumps to the next slideshow wallpaper right now (tray menu / button). */
   async nextSlide() {
-    await this.showNextSlide();
+    if (!this.getSettings().slideshow.itemIds.length) return;
+    // The settings are never switched on "for a moment": that could be saved
+    // to disk or shown in the window while the wallpaper changes.
+    await this.tick(new Date(), { forceSlide: true });
   }
 }
 
