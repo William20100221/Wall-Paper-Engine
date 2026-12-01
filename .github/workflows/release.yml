@@ -1,40 +1,69 @@
 # Driftwall - builds the Windows app and publishes it as a GitHub Release.
 #
-# Runs when a version tag such as v0.3.0 is pushed (or by hand from the
-# Actions tab). It builds the zip and the installer for normal (x64) and
-# ARM (arm64) PCs on a real Windows machine, then creates the release with
-# the notes in docs/releases/<tag>.md.
+# A release is made automatically when main gets a version (in package.json)
+# that has no release yet. It also runs when a version tag such as v0.3.0 is
+# pushed, when a release is published on github.com (it then adds the
+# downloads to it), or by hand from the Actions tab.
+#
+# It builds the installer and the zip for normal (x64) and ARM (arm64) PCs on
+# a real Windows machine, and uses docs/releases/<tag>.md as the notes.
 name: Release
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Version tag to release (for example v0.3.0)
-        required: true
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
-  release:
-    runs-on: windows-latest
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      needed: ${{ steps.v.outputs.needed }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then given="$RELEASE_TAG";
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then given="$GITHUB_REF_NAME";
+          else given="$tag"; fi
+          if [ "$given" != "$tag" ]; then
+            echo "::error::The tag $given does not match the version in package.json ($version)."
+            exit 1
+          fi
+          needed=true
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag is already released; nothing to do."
+            needed=false
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: windows-latest
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Check the tag matches package.json
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          if [ "$TAG" != "v$version" ]; then echo "Tag $TAG does not match package.json version $version"; exit 1; fi
       - name: Build for x64 PCs
         run: npx electron-builder --win nsis zip --x64 --publish never
       - name: Build for ARM64 PCs
@@ -50,6 +79,10 @@ jobs:
           files=(release/Driftwall-*-win-*.zip release/Driftwall-Setup-*.exe)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
+            # A release made on github.com without notes gets the notes file.
+            if [ -f "$notes" ] && [ -z "$(gh release view "$TAG" --json body -q .body)" ]; then
+              gh release edit "$TAG" --notes-file "$notes"
+            fi
           else
-            gh release create "$TAG" "${files[@]}" --title "Driftwall ${TAG#v}" --verify-tag "${args[@]}"
+            gh release create "$TAG" "${files[@]}" --title "Driftwall ${TAG#v}" --target "$GITHUB_SHA" "${args[@]}"
           fi
