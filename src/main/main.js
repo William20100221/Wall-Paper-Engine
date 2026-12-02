@@ -36,7 +36,9 @@ const { buildCur, buildAni } = require('./curfile');
 const prompts = require('./ai/prompts');
 const providers = require('./ai/providers');
 const { buildLivePlan } = require('./plan');
-const { CalendarService, POSITIONS: CALENDAR_POSITIONS, SIZES: CALENDAR_SIZES } = require('./calendar/service');
+const {
+  CalendarService, POSITIONS: CALENDAR_POSITIONS, SIZES: CALENDAR_SIZES, LAYOUTS: CALENDAR_LAYOUTS, ICON_ROOM: CALENDAR_ICON_ROOM,
+} = require('./calendar/service');
 
 const APP_NAME = 'Driftwall';
 const ROOT = path.join(__dirname, '..', '..');
@@ -179,10 +181,28 @@ function livePlan() {
     screens: plan.screens,
     defaultItem: plan.defaultItem,
     overlay: calendarDisplays(),
-    staticFit: settings.get().static.fit,
+    // Draw the picture exactly as Windows does: its fit and background colour.
+    staticFit: windowsLookNow.fit || settings.get().static.fit,
+    background: windowsLookNow.color,
     windowsWallpaper: windowsWallpaperFor,
     spanFor: spanRectFor,
   });
+}
+
+/**
+ * How Windows draws its wallpaper (Settings > Personalisation > Background):
+ * the picture fit and the background colour. Read again every 30 seconds while
+ * the calendar is shown over a still picture, so a change there is followed.
+ */
+let windowsLookNow = { fit: '', color: '' };
+async function refreshWindowsLook() {
+  windowsLookNow = await wallpaper.windowsLook().catch(() => windowsLookNow);
+  // Until you pick a fit in Driftwall, Driftwall uses the one you chose in Windows.
+  const s = settings.get().static;
+  if (!s.fitChosen && windowsLookNow.fit && wallpaper.FIT_MODES[windowsLookNow.fit] && s.fit !== windowsLookNow.fit) {
+    settings.update('static', { fit: windowsLookNow.fit });
+  }
+  return windowsLookNow;
 }
 
 /** For the "span" fit: all monitors together, relative to one monitor (in DIPs). */
@@ -231,6 +251,7 @@ function windowsWallpaperFor(displayId) {
 
 /** Called whenever the calendar changes: update the card and, if needed, the windows. */
 let calendarSig = '';
+const GOOGLE_CALENDAR_URL = 'https://calendar.google.com/calendar/r/week';
 function onCalendarChange() {
   if (!live) return;
   live.setCalendar(calendar.overlayData());
@@ -248,8 +269,9 @@ function onCalendarChange() {
  */
 let stillSig = '';
 function watchStillPictures() {
-  setInterval(() => {
+  setInterval(async () => {
     if (!calendar.wantsOverlay()) { stillSig = ''; return; }
+    await refreshWindowsLook().catch((e) => log(`windows look: ${e.message}`));
     const sig = [...livePlan().byDisplay.values()].map((i) => i.id).join('|');
     if (stillSig && sig !== stillSig) live.sync().catch((e) => log(`calendar windows: ${e.message}`));
     stillSig = sig;
@@ -281,6 +303,7 @@ async function setStillOnDisplay(item, display, fit) {
   if (!win32.available) throw new Error('Setting the wallpaper only works on Windows.');
   const file = await windowsReadyFile(item);
   desktopWallpaper.setWallpaperForMonitor(screen.dipToScreenRect(null, display.bounds), file, fit === 'span' ? 'fill' : fit);
+  await refreshWindowsLook();
 }
 
 /**
@@ -317,7 +340,8 @@ async function applyItem(item, { fit, asLive = false, display = null } = {}) {
   } else {
     settings.set('displays', {});
     await wallpaper.setStaticWallpaper(await windowsReadyFile(item), useFit);
-    settings.update('static', { currentItemId: item.id, fit: useFit });
+    settings.update('static', { currentItemId: item.id, fit: useFit, ...(fit ? { fitChosen: true } : {}) });
+    await refreshWindowsLook();
     settings.update('live', { currentItemId: null });
     await live.sync({ skipRefresh: true });
   }
@@ -478,6 +502,12 @@ function rebuildTrayMenu() {
     { label: 'Stop live wallpaper', enabled: state.running, click: () => stopLive().catch((e) => log(e.message)) },
     { label: 'Next slideshow wallpaper', enabled: s.slideshow.itemIds.length > 0, click: () => automation.nextSlide().catch((e) => log(e.message)) },
     { type: 'separator' },
+    // The calendar on the wallpaper can't be clicked (it's behind the icons), so open Google Calendar from here.
+    ...(calendar && calendar.isConnected() ? [
+      { label: 'Open Google Calendar', click: () => shell.openExternal(GOOGLE_CALENDAR_URL).catch((e) => log(e.message)) },
+      { label: 'Refresh calendar', click: () => calendar.sync() },
+      { type: 'separator' },
+    ] : []),
     { label: 'Quit Driftwall', click: () => { quitting = true; app.quit(); } },
   ];
   tray.setContextMenu(Menu.buildFromTemplate(template));
@@ -560,12 +590,14 @@ function registerIpc() {
   handle('wallpaper:clearDisplay', (displayId) => clearDisplay(String(displayId)));
   handle('wallpaper:setFit', async (fit) => {
     if (!wallpaper.FIT_MODES[fit]) throw new Error('Unknown fit mode.');
-    settings.update('static', { fit });
+    settings.update('static', { fit, fitChosen: true });
     const s = settings.get();
     const current = library.get(s.static.currentItemId);
     if (current && !s.live.currentItemId && !Object.keys(s.displays).length) {
       await wallpaper.setStaticWallpaper(await windowsReadyFile(current), fit);
     }
+    await refreshWindowsLook();
+    await live.sync();
     broadcastState();
   });
   handle('wallpaper:setLockScreen', async (id) => {
@@ -781,6 +813,10 @@ function registerIpc() {
     const clean = {};
     if ('showOnDesktop' in patch) clean.showOnDesktop = Boolean(patch.showOnDesktop);
     if ('showTitles' in patch) clean.showTitles = Boolean(patch.showTitles);
+    if (CALENDAR_LAYOUTS.includes(patch.layout)) clean.layout = patch.layout;
+    if (['week', 'rolling'].includes(patch.weekMode)) clean.weekMode = patch.weekMode;
+    if (CALENDAR_ICON_ROOM.includes(patch.iconRoom)) clean.iconRoom = patch.iconRoom;
+    if ([1, 2, 3, 4].includes(Number(patch.iconRows))) clean.iconRows = Number(patch.iconRows);
     if (CALENDAR_POSITIONS.includes(patch.position)) clean.position = patch.position;
     if (CALENDAR_SIZES.includes(patch.size)) clean.size = patch.size;
     if (['primary', 'all'].includes(patch.displays)) clean.displays = patch.displays;
@@ -854,6 +890,7 @@ app.whenReady().then(async () => {
   }
   live.setCalendar(calendar.overlayData());
   calendarSig = [...calendarDisplays()].sort().join(',');
+  await refreshWindowsLook();
   live.sync().catch((e) => log(`restore live: ${e.message}`));
   automation.start();
   calendar.start();

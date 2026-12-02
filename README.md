@@ -12,7 +12,7 @@
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-5b5bd6">
   <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0f9f6e">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.3.0-8b5cf6">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.4.0-8b5cf6">
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@
 | **Cursors** | Apply whole cursor sets (all 17 Windows pointers), import packs (folder, `.cur`, `.ani` or `install.inf`), edit each pointer, change the pointer size, and restore your original cursors with one click. Animated `.ani` cursors play in the app's previews. |
 | **Cursor maker** | Turn any picture into a crisp multi-size `.cur`: it removes a plain background, crops, finds the tip of the arrow, and lets you click to set the exact click point. Animated GIFs become animated `.ani` cursors. |
 | **AI Studio** | Bring your own API key (OpenAI, Google Gemini or any OpenAI-compatible service). Pick one of 14 ready-made style templates, type a few words, optionally add a reference picture, and get a wallpaper or a cursor. Make a whole matching cursor set from one result. Your last 20 prompts are one click away. |
-| **Google Calendar** | Sign in with Google (read-only) and your next events appear in a corner of your wallpaper, over still pictures and live wallpapers, and stay up to date. Choose the corner, size, monitors, days and calendars, or hide event names while you share your screen. [Setup guide](docs/google-calendar.md) |
+| **Google Calendar** | Sign in with Google (read-only) and your week appears on your wallpaper, like Google Calendar's week view in frosted glass, or as a small bar in a corner. It works over still pictures and live wallpapers, leaves room for your desktop icons and stays up to date. Choose the layout, size, monitors and calendars, or hide event names while you share your screen. [Setup guide](docs/google-calendar.md) |
 | **Windows colours** | Light / dark mode, the accent colour (pick one, or let it follow your wallpaper; experimental), and the lock screen picture. |
 | **Automation** | Slideshow (every 5 minutes to every day, shuffle or in order), or day & night wallpapers with automatic light / dark mode. |
 | **Troubleshooting** | Settings shows your Windows build and how live wallpapers are attached, lets you switch method (classic or Windows 11 24H2), restart them, and open the log. |
@@ -68,9 +68,13 @@ It ships with 6 original wallpapers, 4 animated scenes and 2 cursor sets (Midnig
 
 ## Google Calendar on your desktop
 
+<p align="center">
+  <img src="docs/screenshots/calendar-desktop.jpg" width="720" alt="The week view on the wallpaper">
+</p>
+
 1. Open **Calendar** in Driftwall and follow the 5 one-time steps (about 5 minutes): they make a free Google Cloud "client" for your own copy of Driftwall. Each step has a button that opens the right Google page.
 2. Click **Sign in with Google**. Your browser opens; choose your account and allow Driftwall to see your calendars.
-3. Your events appear on the desktop. Pick the corner, size and calendars on the same page.
+3. Your week appears on the desktop. On the same page, choose **Week** (a week view over the whole wallpaper) or **Bar** (a small list in a corner), how much room to leave for your desktop icons, and which calendars to show.
 
 Driftwall only asks for read-only access, keeps your sign-in encrypted with Windows (DPAPI) in `%APPDATA%\Driftwall\calendar-secrets.json`, never saves your events to disk, and only talks to Google. While your Google app is in *Testing*, Google signs you out every 7 days; the [setup guide](docs/google-calendar.md#stay-signed-in) shows how to stop that, and explains every error Google can show.
 
@@ -101,7 +105,7 @@ src/
     library.js, settings.js, secrets.js   your files, settings and encrypted keys
   preload/         the small, safe bridge between the UI and the back end
   renderer/        the user interface (plain HTML/CSS/JS, no build step)
-  live/            the page that plays inside each live wallpaper window + animated scenes + the calendar card
+  live/            the page that plays inside each live wallpaper window + animated scenes + the calendar (week view and bar)
   helper/          the hidden page used by media-helper.js
 assets/            icon, sample wallpapers, built-in cursor sets
 scripts/           asset generator and build hook

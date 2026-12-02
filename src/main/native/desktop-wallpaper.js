@@ -14,7 +14,10 @@
 const isWindows = process.platform === 'win32';
 
 // IDesktopWallpaper method positions in its vtable (after IUnknown's 3).
-const VT = { Release: 2, SetWallpaper: 3, GetWallpaper: 4, GetMonitorDevicePathAt: 5, GetMonitorDevicePathCount: 6, GetMonitorRECT: 7, SetPosition: 10 };
+const VT = {
+  Release: 2, SetWallpaper: 3, GetWallpaper: 4, GetMonitorDevicePathAt: 5, GetMonitorDevicePathCount: 6, GetMonitorRECT: 7,
+  GetBackgroundColor: 9, SetPosition: 10, GetPosition: 11,
+};
 /** DESKTOP_WALLPAPER_POSITION values */
 const POSITIONS = { center: 0, tile: 1, stretch: 2, fit: 3, fill: 4, span: 5 };
 
@@ -40,6 +43,8 @@ function native() {
       GetMonitorDevicePathCount: koffi.proto('int32_t __stdcall DW_GetPathCount(void *self, _Out_ uint32_t *count)'),
       GetMonitorRECT: koffi.proto('int32_t __stdcall DW_GetRect(void *self, str16 monitor, _Out_ DW_RECT *rect)'),
       SetPosition: koffi.proto('int32_t __stdcall DW_SetPosition(void *self, int position)'),
+      GetPosition: koffi.proto('int32_t __stdcall DW_GetPosition(void *self, _Out_ int *position)'),
+      GetBackgroundColor: koffi.proto('int32_t __stdcall DW_GetBackgroundColor(void *self, _Out_ uint32_t *color)'),
     },
     RECT,
   };
@@ -165,4 +170,27 @@ function setWallpaperForMonitor(physicalRect, file, fit = 'fill') {
   return monitor.id;
 }
 
-module.exports = { listMonitors, matchMonitor, setWallpaperForMonitor, reapplyWallpapers, parseGuid, POSITIONS };
+/** COLORREF (0x00BBGGRR) -> "#rrggbb" */
+function colorRefToHex(ref) {
+  const n = Number(ref) >>> 0;
+  const hex = (v) => v.toString(16).padStart(2, '0');
+  return `#${hex(n & 0xff)}${hex((n >> 8) & 0xff)}${hex((n >> 16) & 0xff)}`;
+}
+
+/**
+ * How Windows draws the wallpaper right now: the fit chosen in
+ * Settings > Personalisation > Background and the colour around the picture.
+ * @returns {{fit: string, color: string}}
+ */
+function getLook() {
+  return withWallpaperObject((call) => {
+    const pos = [0];
+    const color = [0];
+    call('GetPosition', pos);
+    call('GetBackgroundColor', color);
+    const fit = Object.keys(POSITIONS).find((k) => POSITIONS[k] === pos[0]) || 'fill';
+    return { fit, color: colorRefToHex(color[0]) };
+  });
+}
+
+module.exports = { listMonitors, matchMonitor, setWallpaperForMonitor, reapplyWallpapers, getLook, colorRefToHex, parseGuid, POSITIONS };

@@ -79,4 +79,42 @@ function refreshDesktop() {
   win32.SystemParametersInfoStrW(SPI_SETDESKWALLPAPER, 0, current, SPIF_SENDCHANGE);
 }
 
-module.exports = { FIT_MODES, STATIC_EXTENSIONS, isStaticImage, setStaticWallpaper, getCurrentWallpaper, refreshDesktop };
+/** Registry WallpaperStyle + TileWallpaper -> our fit name ('' if unknown). */
+function fitFromRegistry(style, tile) {
+  if (String(tile) === '1') return 'tile';
+  const found = Object.keys(FIT_MODES).find((k) => FIT_MODES[k].style === String(style) && FIT_MODES[k].tile === '0');
+  return found || '';
+}
+
+/** "R G B" from HKCU\Control Panel\Colors -> "#rrggbb" ('' if unreadable). */
+function colorFromRegistry(text) {
+  const parts = String(text || '').trim().split(/\s+/).map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return '';
+  return `#${parts.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * How Windows draws its wallpaper right now: the picture fit you chose in
+ * Settings > Personalisation > Background, and the background colour around it.
+ * @returns {Promise<{fit: string, color: string}>} fit is '' when it can't be read
+ */
+async function windowsLook() {
+  if (!win32.available) return { fit: '', color: '' };
+  try {
+    return desktopWallpaper.getLook();
+  } catch { /* older Windows: read the registry instead */ }
+  try {
+    const desk = await registry.queryKey(DESKTOP_KEY);
+    const colors = await registry.queryKey('HKCU\\Control Panel\\Colors');
+    return {
+      fit: fitFromRegistry(desk.WallpaperStyle && desk.WallpaperStyle.data, desk.TileWallpaper && desk.TileWallpaper.data),
+      color: colorFromRegistry(colors.Background && colors.Background.data),
+    };
+  } catch {
+    return { fit: '', color: '' };
+  }
+}
+
+module.exports = {
+  FIT_MODES, STATIC_EXTENSIONS, isStaticImage, setStaticWallpaper, getCurrentWallpaper, refreshDesktop, windowsLook, fitFromRegistry, colorFromRegistry,
+};
