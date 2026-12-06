@@ -3,7 +3,8 @@
  * Copyright (c) 2026 William (William20100221). Licensed under the MIT License.
  *
  * views/calendar.js - Google Calendar on your desktop: the one-time setup,
- * signing in, a preview of the card, its options and the calendars to show.
+ * signing in, a preview, its options (layout, event details...), what's coming
+ * up (with each event's notes) and the calendars to show.
  */
 (function () {
   'use strict';
@@ -168,7 +169,10 @@
       position: c.position, size: c.size, daysAhead: c.daysAhead, prefs: cal.prefs,
       message: cal.lastSync ? '' : 'Loading your calendar...',
       insets: { bottom: 48 }, // a taskbar at the bottom, like most PCs
-      events: cal.events.map((e) => ({ ...e, title: c.showTitles ? e.title : 'Busy', location: c.showTitles ? e.location : '' })),
+      details: c.showDetails === false || !c.showTitles ? 'off' : 'on',
+      events: cal.events.map((e) => ({
+        ...e, title: c.showTitles ? e.title : 'Busy', location: c.showTitles ? e.location : '', description: c.showTitles && c.showDetails !== false ? e.description : '',
+      })),
     };
   }
 
@@ -255,10 +259,38 @@
         }),
         many ? DW.listRow({ icon: 'monitor', title: 'Monitors', control: DW.segmented([{ value: 'primary', label: 'Main' }, { value: 'all', label: 'All' }], c.displays, (v) => setOpt({ displays: v })) }) : null,
         DW.listRow({ icon: 'resize', title: 'Text size', control: DW.segmented([{ value: 'small', label: 'S' }, { value: 'medium', label: 'M' }, { value: 'large', label: 'L' }], c.size, (v) => setOpt({ size: v })) }),
-        DW.listRow({ icon: 'eye', title: 'Show event names', desc: 'Off shows "Busy" instead, handy when sharing your screen', control: DW.toggle(c.showTitles, (v) => setOpt({ showTitles: v }), 'Show event names') })));
+        DW.listRow({ icon: 'eye', title: 'Show event names', desc: 'Off shows "Busy" instead, handy when sharing your screen', control: DW.toggle(c.showTitles, (v) => setOpt({ showTitles: v }), 'Show event names') }),
+        DW.listRow({
+          icon: 'edit', title: 'Show event details',
+          desc: !c.showTitles ? 'Hidden while event names are off'
+            : week ? 'The notes of what\'s on now and next, in a panel beside the week' : 'The notes of what\'s on now and next, under those events',
+          control: DW.toggle(c.showDetails !== false, (v) => setOpt({ showDetails: v }), 'Show event details'),
+        })));
   }
 
   const isPrimary = (cal, id) => cal.calendars.some((c) => c.primary && c.id === id);
+
+  /**
+   * An event's notes in the app: the first lines, all of them after a click.
+   * Unlike on the wallpaper, web addresses here are real links.
+   */
+  function notesView(text) {
+    const box = h('div', { class: 'cal-notes', title: 'Click to show all the notes' });
+    for (const line of String(text).split('\n')) {
+      const row = h('div', { class: line.trim() ? '' : 'cal-notes-gap' });
+      let last = 0;
+      for (const m of line.matchAll(/https:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?]/g)) {
+        if (m.index > last) row.append(line.slice(last, m.index));
+        const url = m[0];
+        row.append(h('a', { href: '#', title: url, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); open(url); } }, Cal().shortUrl(url)));
+        last = m.index + url.length;
+      }
+      if (last < line.length) row.append(line.slice(last));
+      box.append(row);
+    }
+    box.addEventListener('click', () => box.classList.toggle('open'));
+    return box;
+  }
 
   function agendaCard(state) {
     const cal = state.calendar;
@@ -272,7 +304,9 @@
           h('i', { style: { background: /^#[0-9a-f]{6}$/i.test(e.color) ? e.color : 'var(--accent)' } }),
           h('div', { class: 'grow', style: { minWidth: 0 } },
             h('div', { class: 'cal-agenda-title' }, e.title),
-            h('div', { class: 'subtle' }, Cal().metaFor(e, now, f), cal.calendars.length > 1 && !isPrimary(cal, e.calendarId) ? ` · ${e.calendarName}` : ''))))))
+            h('div', { class: 'subtle' }, Cal().metaFor(e, now, f), cal.calendars.length > 1 && !isPrimary(cal, e.calendarId) ? ` · ${e.calendarName}` : ''),
+            e.description ? notesView(e.description) : null),
+          e.link ? h('button', { class: 'btn sm ghost icon cal-agenda-open', title: 'Open in Google Calendar', 'aria-label': 'Open in Google Calendar', onclick: () => open(e.link) }, DW.icon('external')) : null))))
       : h('div', { class: 'empty', style: { padding: '28px 12px' } }, h('p', null, cal.lastSync ? 'Nothing coming up in the calendars you picked.' : 'Loading your calendar...'));
     return h('div', { class: 'card' },
       h('div', { class: 'card-pad', style: { paddingBottom: '6px' } }, h('h2', null, 'Coming up')),

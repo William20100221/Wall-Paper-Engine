@@ -110,13 +110,16 @@ class CalendarService {
       position: POSITIONS.includes(s.position) ? s.position : 'top-right',
       size: SIZES.includes(s.size) ? s.size : 'medium',
       daysAhead: s.daysAhead,
+      details: s.showDetails === false || !s.showTitles ? 'off' : 'on',
       prefs: this.prefs,
       updatedAt: this.lastSync,
       message,
-      // With "Show event names" off, names never reach the wallpaper at all.
+      // With "Show event names" off, names and notes never reach the wallpaper
+      // at all; with "Show event details" off, notes don't.
       events: connected ? this.events.map((e) => ({
         title: s.showTitles ? e.title : 'Busy',
         location: s.showTitles ? e.location : '',
+        description: s.showTitles && s.showDetails !== false ? e.description || '' : '',
         start: e.start,
         end: e.end,
         allDay: e.allDay,

@@ -115,3 +115,27 @@ test('windows look: fit and colour are read the way Windows stores them', () => 
   assert.equal(desktopWallpaper.colorRefToHex(0x0000ff), '#ff0000', 'COLORREF is 0x00BBGGRR');
   assert.equal(desktopWallpaper.colorRefToHex(0x123456), '#563412');
 });
+
+test('details: what\'s on now and next, with readable notes', () => {
+  const events = [
+    { title: 'Holiday', start: day(2), end: day(3), allDay: true },
+    ev('Study', day(2, 12), day(2, 13), { description: 'x' }),
+    ev('Club', day(2, 12, 30), day(2, 14)),
+    ev('Dinner', day(2, 18), day(2, 19)),
+    ev('Later', day(3, 9), day(3, 10)),
+    ev('Earlier', day(2, 8), day(2, 9)),
+  ];
+  assert.deepEqual(cal.detailEvents(events, NOW).map((e) => e.title), ['Study', 'Club', 'Dinner'], 'on now (2) and next (1); all-day events left out');
+  assert.deepEqual(cal.detailEvents(events, day(2, 15)).map((e) => e.title), ['Dinner', 'Later'], 'nothing on: the next two');
+  assert.equal(cal.detailLabel(events[1], NOW), 'Now');
+  assert.equal(cal.detailLabel(ev('Soon', day(2, 12, 59), day(2, 13, 30)), NOW), 'In 25 min');
+  assert.equal(cal.detailLabel(events[3], NOW), 'Later today');
+  assert.equal(cal.detailLabel(events[4], NOW), 'Tomorrow');
+
+  const lines = cal.noteLines('Follow the pack:\nhttps://docs.pytorch.org/tutorials/beginner/basics/tensorqs_tutorial.html\n• 20 min: Tensors (see https://example.org/a).\n1. one\n\n\n- two');
+  assert.deepEqual(lines.map((l) => l.kind), ['text', 'text', 'item', 'item', 'gap', 'item']);
+  assert.deepEqual(lines[1].parts, [{ text: 'docs.pytorch.org/…/tensorqs_tutorial.html', url: true }]);
+  assert.deepEqual(lines[2].parts.map((p) => p.text), ['20 min: Tensors (see ', 'example.org/a', ').']);
+  assert.equal(cal.shortUrl('https://www.example.com/'), 'example.com');
+  assert.equal(cal.shortUrl('not a url'), 'not a url');
+});

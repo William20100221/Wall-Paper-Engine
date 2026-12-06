@@ -575,6 +575,13 @@ button.monitor-box:hover { border-color: var(--accent); }
 .cal-agenda-row.now { background: var(--accent-soft); }
 .cal-agenda-row > i { width: 4px; border-radius: 4px; flex: none; }
 .cal-agenda-title { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-agenda-open { flex: none; align-self: flex-start; opacity: .55; }
+.cal-agenda-row:hover .cal-agenda-open { opacity: 1; }
+.cal-notes { margin-top: 4px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; max-height: calc(1.45em * 3); overflow: hidden; cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.2em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.2em), transparent); }
+.cal-notes.open { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.cal-notes-gap { height: .5em; }
+.cal-notes a { color: var(--accent); }
 .cal-check { cursor: pointer; min-height: 48px; padding-top: 10px; padding-bottom: 10px; }
 .cal-check input { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
 .cal-dot { width: 12px; height: 12px; border-radius: 4px; flex: none; }
