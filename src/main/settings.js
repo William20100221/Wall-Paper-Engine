@@ -66,6 +66,7 @@ const DEFAULTS = Object.freeze({
     daysAhead: 7, // how far ahead the bar looks
     size: 'medium', // small | medium | large
     showTitles: true, // off shows "Busy" instead of event names (for screen sharing)
+    showDetails: true, // the notes of the event on now and the next one (week view panel, under events in the bar)
     choices: {}, // calendar id -> shown or not; calendars not listed follow Google
   },
   ai: {

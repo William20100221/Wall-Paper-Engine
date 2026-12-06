@@ -813,6 +813,7 @@ function registerIpc() {
     const clean = {};
     if ('showOnDesktop' in patch) clean.showOnDesktop = Boolean(patch.showOnDesktop);
     if ('showTitles' in patch) clean.showTitles = Boolean(patch.showTitles);
+    if ('showDetails' in patch) clean.showDetails = Boolean(patch.showDetails);
     if (CALENDAR_LAYOUTS.includes(patch.layout)) clean.layout = patch.layout;
     if (['week', 'rolling'].includes(patch.weekMode)) clean.weekMode = patch.weekMode;
     if (CALENDAR_ICON_ROOM.includes(patch.iconRoom)) clean.iconRoom = patch.iconRoom;

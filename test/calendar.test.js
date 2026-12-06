@@ -178,7 +178,7 @@ const CALENDARS = [
 ];
 const EVENTS = {
   'me@example.com': [
-    { id: '1', iCalUID: 'x1', summary: 'Team sync', start: { dateTime: at(9) }, end: { dateTime: at(10) } },
+    { id: '1', iCalUID: 'x1', summary: 'Team sync', description: 'Agenda:<br><ul><li>Demo</li><li>Plan the <b>next</b> week</li></ul>', htmlLink: 'https://www.google.com/calendar/event?eid=abc', start: { dateTime: at(9) }, end: { dateTime: at(10) } },
     { id: '2', iCalUID: 'dinner', summary: 'Dinner', start: { dateTime: at(19) }, end: { dateTime: at(21) } },
     { id: '3', iCalUID: 'x3', summary: 'Ended', start: { dateTime: at(7) }, end: { dateTime: at(8) } },
     { id: '7', iCalUID: 'x7', summary: 'Last week', start: { dateTime: new Date(2026, 10, 27, 9).toISOString() }, end: { dateTime: new Date(2026, 10, 27, 10).toISOString() } },
@@ -293,7 +293,41 @@ test('service: "Show event names" off means names never reach the wallpaper', as
   assert.equal(data.layout, 'week');
   assert.equal(data.iconRoom, 'top');
   assert.deepEqual(data.prefs, { weekStart: 0, hour24: null, hideWeekends: false });
-  assert.doesNotMatch(JSON.stringify(data), /Team sync|Dinner/);
+  assert.doesNotMatch(JSON.stringify(data), /Team sync|Dinner|Agenda|Demo/);
+  assert.equal(data.details, 'off', 'no notes without names');
+});
+
+test('service: event notes reach the wallpaper as plain text, unless "Show event details" is off', async () => {
+  const g = fakeGoogle({ calendars: CALENDARS, events: EVENTS });
+  const t = service({ fetchImpl: g.fetchImpl, settings: { clientId: CLIENT_ID } });
+  t.store.set('clientSecret', 'sec');
+  t.store.set('refreshToken', 'rt');
+  await t.s.sync();
+  const sync = t.s.publicState().events.find((e) => e.title === 'Team sync');
+  assert.equal(sync.description, 'Agenda:\n• Demo\n• Plan the next week');
+  assert.equal(sync.link, 'https://www.google.com/calendar/event?eid=abc', 'the app can open the event in Google Calendar');
+  const eventsUrl = new URL(g.calls.find((u) => u.includes('/events')));
+  assert.match(eventsUrl.searchParams.get('fields'), /description/);
+  let data = t.s.overlayData();
+  assert.equal(data.details, 'on');
+  assert.equal(data.events.find((e) => e.title === 'Team sync').description, 'Agenda:\n• Demo\n• Plan the next week');
+  assert.equal(data.events.find((e) => e.title === 'Team sync').link, undefined, 'links never go to the wallpaper');
+  t.s.updateSettings({ showDetails: false });
+  data = t.s.overlayData();
+  assert.equal(data.details, 'off');
+  assert.ok(data.events.every((e) => e.description === ''));
+  assert.match(data.events.map((e) => e.title).join(), /Team sync/, 'names stay');
+});
+
+test('notes: Google\'s HTML becomes safe plain text', () => {
+  const text = gcal.descriptionToText('Read this:<br><a href="https://example.org/guide.html" target="_blank">https://example.org/guide.html</a>'
+    + '<br>&bull; 20 min: Tensors &amp; shapes<br><br><br><a href="https://x.org/a">the guide</a> <a href="javascript:alert(1)">bad</a>'
+    + '<script>alert(1)</script><img src=x onerror=alert(1)>&lt;b&gt; &#128512; &#xD800;');
+  assert.equal(text, 'Read this:\nhttps://example.org/guide.html\n• 20 min: Tensors & shapes\n\nthe guide (https://x.org/a) bad<b> 😀');
+  assert.equal(gcal.descriptionToText('plain\r\n\r\n\r\n  text  \n- a'), 'plain\n\ntext\n- a');
+  assert.equal(gcal.descriptionToText(''), '');
+  assert.equal(gcal.descriptionToText('x'.repeat(5000)).length, 2000);
+  assert.equal(gcal.normalizeEvent({ id: 'l', start: { date: '2026-12-01' }, htmlLink: 'https://evil.example/calendar/event?x' }, { id: 'c', name: 'C', color: '#123456' }).link, '');
 });
 
 test('service: when Google ends the sign-in, the desktop says so and the app asks to sign in again', async () => {

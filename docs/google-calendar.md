@@ -7,6 +7,11 @@ Driftwall can show your Google Calendar on your wallpaper, in two ways:
   all-day events as bars on top and a red line at the current time.
 - **Bar**: a small list of what's next in a corner.
 
+Both can also show **event details**: the notes you wrote in an event in
+Google Calendar (a task list for the session, links to what to study...) for
+what's on now and what's next. In the week view they are in a panel on the
+right; in the bar they are under those events.
+
 It updates by itself every 5 minutes, after your PC wakes up, and when you
 press **Refresh**. It works over still pictures and live wallpapers, on your
 main monitor or on all of them.
@@ -103,8 +108,13 @@ in, where you click **Continue**. Then sign in once more in Driftwall.
 - **Monitors**: only the main monitor, or all of them.
 - **Text size**: small, medium or large.
 - **Show event names**: turn it off before sharing your screen; the calendar
-  then says *Busy* instead of the event name, and names are not even sent
-  to the wallpaper.
+  then says *Busy* instead of the event name, and names (and notes) are not
+  even sent to the wallpaper.
+- **Show event details**: the notes of what's on now and the next event
+  (two upcoming ones when nothing is on). Bullet points become a list, and
+  web addresses are shortened, because the wallpaper can't be clicked. In the
+  app, the **Coming up** list shows every event's notes with real links, and
+  a button that opens the event in Google Calendar.
 - **Calendars**: tick the calendars you want. Calendars you have not chosen
   follow what you show in Google Calendar itself.
 
@@ -120,8 +130,9 @@ shown. The same meeting in two of your calendars is shown once.
   Windows (DPAPI) in `%APPDATA%\Driftwall\calendar-secrets.json`. Only your
   Windows account on this PC can read them. They are never in any project
   file or in Git.
-- Events are kept in memory only and never written to disk. Driftwall talks
-  only to Google.
+- Events and their notes are kept in memory only and never written to disk.
+  Driftwall talks only to Google. Notes are turned into plain text before
+  they are shown, so nothing in them can run as code.
 - **Sign out** removes the sign-in from your PC and asks Google to revoke
   Driftwall's access. You can also remove it at any time at
   [myaccount.google.com/connections](https://myaccount.google.com/connections).
@@ -146,15 +157,18 @@ shown. The same meeting in two of your calendars is shown once.
   token refresh and revoke.
 - `src/main/calendar/google-calendar.js`: reads the calendar list, this
   week's and the coming events (`singleEvents=true`, only the fields the
-  calendar needs) and merges them.
+  calendar needs, including each event's notes) and merges them. Notes,
+  which Google stores as simple HTML, become plain text here
+  (`descriptionToText`).
 - `src/main/calendar/service.js`: keeps the agenda up to date and decides what
   the app and the desktop calendar may see.
 - `src/main/plan.js`: a monitor showing a still picture gets a wallpaper
   window with the same picture, drawn with the same fit and background colour
   as Windows, while the calendar is on, so the calendar can be drawn behind
   your desktop icons. Live wallpapers draw the calendar themselves.
-- `src/live/calendar.js` and `calendar.css`: the week view and the bar. Event
-  names are only ever inserted as plain text.
+- `src/live/calendar.js` and `calendar.css`: the week view, the details
+  panel and the bar. Event names and notes are only ever inserted as plain
+  text.
 - Besides your events, Driftwall reads three of your Google Calendar settings
   (first day of the week, 24-hour time, hide weekends) so the week looks like
   yours.

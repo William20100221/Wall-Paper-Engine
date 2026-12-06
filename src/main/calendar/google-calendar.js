@@ -119,14 +119,75 @@ async function listEvents(accessToken, calendarId, { timeMin, timeMax }, fetchIm
     singleEvents: 'true', // repeating events come as separate days
     orderBy: 'startTime',
     maxResults: '100',
-    // Only what the agenda shows. Descriptions, attendees' names etc. are not downloaded.
-    fields: 'nextPageToken,items(id,iCalUID,status,summary,location,start,end,colorId,eventType,transparency,attendees(self,responseStatus))',
+    // Only what the calendar shows. Attendees' names, attachments etc. are not downloaded.
+    fields: 'nextPageToken,items(id,iCalUID,status,summary,description,location,start,end,colorId,eventType,transparency,htmlLink,attendees(self,responseStatus))',
   });
   return listAll(`${API}/calendars/${encodeURIComponent(calendarId)}/events?${params}`, accessToken, fetchImpl, 3);
 }
 
 function safeColor(c) {
   return /^#[0-9a-f]{6}$/i.test(String(c || '')) ? String(c).toLowerCase() : null;
+}
+
+const MAX_DESCRIPTION = 2000;
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', bull: '•', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“' };
+
+/**
+ * An event's notes ("description") as plain text. Google Calendar stores them
+ * as simple HTML (<br>, <b>, <ul><li>, <a href>) when typed in the website,
+ * or as plain text when made by other apps. Links keep their address, lists
+ * become "• " lines, and everything else that looks like HTML is dropped:
+ * the result is only ever shown as text, never as HTML.
+ */
+function descriptionToText(raw) {
+  let t = String(raw || '');
+  if (!t.trim()) return '';
+  if (/<[a-z!/][^>]*>/i.test(t)) {
+    t = t
+      .replace(/\r?\n/g, ' ')
+      .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<a\b[^>]*?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a\s*>/gi, (_m, _q, d, s1, b, inner) => {
+        const href = decodeEntities(d || s1 || b || '');
+        const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim();
+        if (!text || text === href || href.replace(/^https?:\/\//, '').startsWith(text.replace(/^https?:\/\//, '').replace(/…$/, ''))) return href;
+        return /^https?:\/\//i.test(href) ? `${text} (${href})` : text;
+      })
+      .replace(/<br\s*\/?>(\s*<(ul|ol)\b)/gi, '$1') // a list starts on its own line anyway
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<li\b[^>]*>/gi, '\n• ')
+      .replace(/<\/li\s*>/gi, '')
+      .replace(/<\/(p|div|ul|ol|h[1-6]|tr|blockquote)\s*>/gi, '\n')
+      .replace(/<(ul|ol)\b[^>]*>/gi, '')
+      .replace(/<(p|div|h[1-6]|tr|blockquote)\b[^>]*>/gi, '\n')
+      .replace(/<[^>]*>/g, '');
+    t = decodeEntities(t);
+  }
+  const lines = t.replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim());
+  const out = [];
+  for (const l of lines) {
+    if (!l && (!out.length || !out[out.length - 1])) continue; // no empty lines at the start or twice in a row
+    out.push(l);
+  }
+  while (out.length && !out[out.length - 1]) out.pop();
+  let text = out.join('\n');
+  if (text.length > MAX_DESCRIPTION) text = `${text.slice(0, MAX_DESCRIPTION - 1).trimEnd()}…`;
+  return text;
+}
+
+function decodeEntities(t) {
+  return String(t)
+    .replace(/&#(\d+);/g, (_m, n) => safeChar(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n) => safeChar(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, name) => (name.toLowerCase() in ENTITIES ? ENTITIES[name.toLowerCase()] : m));
+}
+
+function safeChar(code) {
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '';
+}
+
+/** Google's own link to an event, for opening it from the app (nothing else). */
+function safeEventLink(link) {
+  return /^https:\/\/(www\.)?google\.com\/calendar\/event\?/.test(String(link || '')) ? String(link) : '';
 }
 
 /** "2026-12-01" -> midnight at the start of that day on this PC. */
@@ -157,6 +218,8 @@ function normalizeEvent(raw, calendar) {
     calendarName: calendar.name,
     title: String(raw.summary || '').trim().slice(0, 200) || '(No title)',
     location: String(raw.location || '').trim().slice(0, 200),
+    description: descriptionToText(raw.description),
+    link: safeEventLink(raw.htmlLink),
     start,
     end,
     allDay,
@@ -264,6 +327,7 @@ module.exports = {
   listEvents,
   fetchAgenda,
   normalizeEvent,
+  descriptionToText,
   mergeEvents,
   chosenCalendars,
   agendaWindow,

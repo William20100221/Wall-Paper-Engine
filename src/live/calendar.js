@@ -10,8 +10,12 @@
  *    a red line at the current time).
  *  - "agenda": a small bar in a corner listing what's next.
  *
+ * With "Show event details" on, the notes of what's on now and next are shown
+ * too: in a panel beside the week, or under those events in the bar.
+ *
  * The wallpaper sits behind the desktop icons, so nothing here can be
- * clicked: nothing is drawn to look like a button or a link.
+ * clicked: nothing is drawn to look like a button or a link (web addresses
+ * in notes are shortened plain text).
  *
  * Used by the wallpaper windows and, for its preview, by the Calendar page in
  * the app. Event names come from your calendar, so they are only ever put on
@@ -140,6 +144,114 @@
     return !e.allDay && e.start <= now && now < e.end;
   }
 
+  // ---- Event details (the notes of what's on now and next) -----------------------
+
+  /**
+   * The events whose notes are shown: what's on now (at most 2) and what's
+   * next (1, or 2 when nothing is on). All-day events are left out.
+   */
+  function detailEvents(events, now) {
+    const timed = (events || []).filter((e) => !e.allDay && e.end - e.start < DAY_MS);
+    const ongoing = timed.filter((e) => e.start <= now && now < e.end).sort((a, b) => a.start - b.start);
+    const upcoming = timed.filter((e) => e.start > now).sort((a, b) => a.start - b.start);
+    return [...ongoing.slice(0, 2), ...upcoming.slice(0, ongoing.length ? 1 : 2)];
+  }
+
+  /** "Now", "In 25 min", "Later today", "Tomorrow", "Wed 9 Dec". */
+  function detailLabel(e, now, f = defaultFormats) {
+    if (e.start <= now && now < e.end) return 'Now';
+    const mins = Math.round((e.start - now) / 60000);
+    if (mins <= 60) return `In ${Math.max(1, mins)} min`;
+    const day = startOfDay(e.start);
+    const today = startOfDay(now);
+    if (day === today) return 'Later today';
+    if (day === addDays(today, 1)) return 'Tomorrow';
+    return f.day(e.start);
+  }
+
+  /** "docs.pytorch.org/…/tensors_tutorial.html": a long web address, short enough to read. */
+  function shortUrl(url) {
+    try {
+      const u = new URL(url);
+      const host = u.host.replace(/^www\./, '');
+      const parts = u.pathname.split('/').filter(Boolean);
+      const full = `${host}${u.pathname === '/' ? '' : u.pathname}`;
+      if (full.length <= 38) return full;
+      return parts.length ? `${host}/…/${parts[parts.length - 1].slice(0, 30)}` : host;
+    } catch {
+      return url.length > 38 ? `${url.slice(0, 37)}…` : url;
+    }
+  }
+
+  /**
+   * Splits notes into lines for the wallpaper: bullet lines become list
+   * items and web addresses are shortened (they can't be clicked there).
+   * @returns {{kind: 'text'|'item'|'gap', parts: {text: string, url?: boolean}[]}[]}
+   */
+  function noteLines(text) {
+    const out = [];
+    for (const raw of String(text || '').split('\n')) {
+      const line = raw.trim();
+      if (!line) { if (out.length && out[out.length - 1].kind !== 'gap') out.push({ kind: 'gap', parts: [] }); continue; }
+      const m = /^(?:[•◦▪●·*-]|\d{1,2}[.)])\s+(.*)$/.exec(line);
+      const body = m ? m[1] : line;
+      const parts = [];
+      let last = 0;
+      for (const u of body.matchAll(/https?:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?]/g)) {
+        if (u.index > last) parts.push({ text: body.slice(last, u.index) });
+        parts.push({ text: shortUrl(u[0]), url: true });
+        last = u.index + u[0].length;
+      }
+      if (last < body.length) parts.push({ text: body.slice(last) });
+      out.push({ kind: m ? 'item' : 'text', parts });
+    }
+    while (out.length && out[out.length - 1].kind === 'gap') out.pop();
+    return out;
+  }
+
+  function appendNotes(box, text, make) {
+    for (const l of noteLines(text)) {
+      const line = make('div', `dw-note-${l.kind}`);
+      for (const p of l.parts) line.append(p.url ? make('span', 'dw-note-url', p.text) : p.text);
+      box.append(line);
+    }
+  }
+
+  /** The "Now / Next" panel beside the week view, like Google Calendar's event details. */
+  function renderDetails(data, now, make, f) {
+    const side = make('div', 'dw-wk-side');
+    const list = detailEvents(data.events, now);
+    if (!list.length) {
+      side.append(make('div', 'dw-det-label', 'Coming up'), make('div', 'dw-det-empty', 'Nothing else on your calendar this week'));
+      return side;
+    }
+    for (const e of list) {
+      const block = make('div', `dw-det${isNow(e, now) ? ' now' : ''}${e.tentative ? ' tentative' : ''}`);
+      block.append(make('div', 'dw-det-label', detailLabel(e, now, f)));
+      const title = make('div', 'dw-det-title');
+      const dot = make('i', 'dw-det-dot');
+      dot.style.background = safeColor(e.color);
+      title.append(dot, make('span', null, e.title));
+      const when = e.end > e.start ? `${f.time(e.start)} – ${f.time(e.end)}` : f.time(e.start);
+      const meta = [when, e.tentative ? 'Maybe' : '', e.location || ''].filter(Boolean).join(' · ');
+      block.append(title, make('div', 'dw-det-meta', meta));
+      if (e.description) {
+        const notes = make('div', 'dw-det-notes');
+        appendNotes(notes, e.description, make);
+        block.append(notes);
+      }
+      side.append(block);
+    }
+    return side;
+  }
+
+  /** Fades out notes that don't fit, instead of cutting a line in half. */
+  function markClipped(el) {
+    for (const n of el.querySelectorAll('.dw-det-notes, .dw-cal-notes')) {
+      n.classList.toggle('clipped', n.scrollHeight > n.clientHeight + 1);
+    }
+  }
+
   function renderAgenda(el, data, now, make, f) {
     const head = make('div', 'dw-cal-head');
     head.append(make('div', 'dw-cal-weekday', f.weekday(now)), make('div', 'dw-cal-date', f.date(now)));
@@ -149,6 +261,7 @@
     // As many events as fit (see fitAgenda); never a "+N more" line, because
     // nothing on the wallpaper can be clicked.
     const groups = groupEvents(data.events || [], now, 60, f);
+    const withNotes = data.details === 'off' ? new Set() : new Set(detailEvents(data.events, now));
     if (!groups.length && !data.message) {
       const days = Number(data.daysAhead) || 7;
       body.append(make('div', 'dw-cal-empty', days === 1 ? 'Nothing else on your calendar today' : `Nothing on your calendar for the next ${days} days`));
@@ -162,6 +275,11 @@
         bar.style.background = safeColor(e.color);
         const text = make('div', 'dw-cal-text');
         text.append(make('div', 'dw-cal-title', e.title), make('div', 'dw-cal-meta', metaFor(e, now, f)));
+        if (withNotes.has(e) && e.description) {
+          const notes = make('div', 'dw-cal-notes');
+          appendNotes(notes, e.description, make);
+          text.append(notes);
+        }
         row.append(bar, text);
         group.append(row);
       }
@@ -434,7 +552,10 @@
       body.append(col);
     });
     grid.append(hours, body);
-    el.replaceChildren(head, dayRow, allRow, grid);
+    const main = make('div', 'dw-wk-main');
+    main.append(head, dayRow, allRow, grid);
+    if (data.details === 'off') el.replaceChildren(main);
+    else el.replaceChildren(main, renderDetails(data, now, make, f));
   }
 
   // ---- Both layouts -------------------------------------------------------------
@@ -456,7 +577,8 @@
     const f = formats(data.prefs || {});
     const size = SIZES.includes(data.size) ? data.size : 'medium';
     const week = data.layout === 'week';
-    el.className = week ? `dw-cal dw-week size-${size}` : `dw-cal pos-${data.position || 'top-right'} size-${size}`;
+    const details = data.details === 'off' ? '' : ' with-details';
+    el.className = week ? `dw-cal dw-week size-${size}${details}` : `dw-cal pos-${data.position || 'top-right'} size-${size}`;
     const ins = data.insets || {};
     const room = iconRoom(data);
     el.style.setProperty('--inset-top', `${(ins.top || 0) + room.top}px`);
@@ -465,10 +587,12 @@
     el.style.setProperty('--inset-left', `${(ins.left || 0) + room.left}px`);
     if (week) {
       renderWeek(el, data, now, make, f);
+      if (el.clientHeight) markClipped(el);
     } else {
       el.style.removeProperty('--days');
       renderAgenda(el, data, now, make, f);
       fitAgenda(el);
+      if (el.clientHeight) markClipped(el);
     }
   }
 
@@ -511,6 +635,10 @@
     zoneLabel,
     textOn,
     iconRoom,
+    detailEvents,
+    detailLabel,
+    noteLines,
+    shortUrl,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DriftwallCalendar = api;
