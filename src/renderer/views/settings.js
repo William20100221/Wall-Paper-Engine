@@ -64,7 +64,7 @@
       }),
       DW.listRow({
         icon: 'refresh', title: 'Restart live wallpaper', desc: 'Re-creates the live wallpaper windows on every monitor',
-        control: h('button', { class: 'btn sm', disabled: !state.live.running, onclick: (e) => DW.run(() => DW.api.live.restart(), { button: e.currentTarget, success: 'Live wallpaper restarted' }) }, 'Restart'),
+        control: h('button', { class: 'btn sm', disabled: !state.live.running && !state.live.item, onclick: (e) => DW.run(() => DW.api.live.restart(), { button: e.currentTarget, success: 'Live wallpaper restarted' }) }, 'Restart'),
       }),
       DW.listRow({
         icon: 'edit', title: 'Open the log', desc: 'Attach it when you report a problem on GitHub',

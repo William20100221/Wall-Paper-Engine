@@ -53,6 +53,8 @@ class CalendarService {
     this.problems = [];
     this.signInAbort = null;
     this.syncing = null; // the running sync, so two never overlap
+    this.again = false; // settings changed during a sync: download once more after it
+    this.signInId = 0; // goes up on every sign-out, so a download that started before is thrown away
     this.timer = null;
     this.retryTimer = null;
   }
@@ -211,6 +213,7 @@ class CalendarService {
   }
 
   forgetSignIn() {
+    this.signInId++;
     this.store.set('refreshToken', '');
     this.access = null;
     this.calendars = [];
@@ -237,13 +240,22 @@ class CalendarService {
   sync() {
     if (!this.isConnected()) return Promise.resolve(this.publicState());
     if (this.syncing) return this.syncing;
-    this.syncing = this.syncNow().finally(() => { this.syncing = null; this.onChange(); });
+    this.syncing = this.syncNow().finally(() => {
+      this.syncing = null;
+      this.onChange();
+    }).then((state) => {
+      // The calendars or days changed while downloading: that download used the old ones.
+      if (!this.again) return state;
+      this.again = false;
+      return this.sync();
+    });
     this.onChange();
     return this.syncing;
   }
 
   async syncNow() {
     const s = this.getSettings();
+    const signInId = this.signInId;
     const load = async (force) => gcal.fetchAgenda({
       accessToken: await this.accessToken({ force }), choices: s.choices || {}, daysAhead: s.daysAhead, now: this.now(), fetchImpl: this.fetchImpl,
     });
@@ -256,6 +268,7 @@ class CalendarService {
         if (err.code !== 'unauthorized') throw err;
         agenda = await load(true);
       }
+      if (signInId !== this.signInId) return this.publicState(); // signed out meanwhile
       this.calendars = agenda.calendars;
       this.events = agenda.events;
       this.problems = agenda.problems;
@@ -265,6 +278,7 @@ class CalendarService {
       const primary = agenda.calendars.find((c) => c.primary);
       if (primary && primary.id !== s.account) this.updateSettings({ account: primary.id });
     } catch (err) {
+      if (signInId !== this.signInId) return this.publicState(); // signed out meanwhile
       this.log(`calendar sync: ${err.code || ''} ${err.message}`);
       if (err.code === 'invalid_grant' || err.code === 'unauthorized' || err.code === 'scope') {
         // Google ended the sign-in. Keep the account name so the app can say
@@ -284,7 +298,10 @@ class CalendarService {
 
   /** Downloads again when the calendars or days change; otherwise just redraws. */
   async settingsChanged(patch = {}) {
-    if ('choices' in patch || 'daysAhead' in patch) await this.sync();
+    if ('choices' in patch || 'daysAhead' in patch) {
+      if (this.syncing) this.again = true;
+      await this.sync();
+    }
     else this.onChange();
   }
 
