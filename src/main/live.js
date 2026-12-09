@@ -197,6 +197,12 @@ class LiveWallpaperManager {
       }
     }
 
+    // A restart you asked for, or another wallpaper, gets a fresh start: earlier
+    // crashes only count against the same wallpaper.
+    const itemKey = [...wanted.values()].map((w) => w.item.id).join('|');
+    if (restart || itemKey !== this.crashItemKey) this.crashes = [];
+    this.crashItemKey = itemKey;
+
     const errors = [];
     for (const [id, want] of wanted) {
       if (this.windows.has(id)) continue;

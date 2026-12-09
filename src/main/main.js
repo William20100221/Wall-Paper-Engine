@@ -607,10 +607,7 @@ function registerIpc() {
   });
   handle('live:stop', () => stopLive());
   handle('live:pause', (paused) => { live.setUserPaused(Boolean(paused)); broadcastState(); });
-  handle('live:restart', () => {
-    live.crashes = []; // you asked for it: try again even if it stopped a few times just now
-    return live.sync({ restart: true }).then(() => broadcastState());
-  });
+  handle('live:restart', () => live.sync({ restart: true }).then(() => broadcastState()));
   handle('live:options', async (patch) => {
     const allowed = ['muted', 'volume', 'speed', 'fit', 'motion', 'fps', 'pauseOnFullscreen', 'pauseOnMaximized', 'pauseOnBattery', 'mouseEffects', 'allowWebInternet', 'hostMode'];
     const clean = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
