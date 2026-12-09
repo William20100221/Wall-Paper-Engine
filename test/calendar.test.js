@@ -462,3 +462,43 @@ test('card: Today / Tomorrow headings, events already going on are under Today',
   assert.match(card.metaFor(events[0], now), /^All day, until /);
   assert.deepEqual(card.groupEvents(events, now, 2)[0].events.map((e) => e.title), ['Trip', 'Standup']);
 });
+
+// A fetch that waits until `release()` is called before answering.
+function gatedFetch(inner) {
+  let open;
+  const gate = new Promise((r) => { open = r; });
+  return { fetchImpl: async (...args) => { await gate; return inner(...args); }, release: () => open() };
+}
+
+test('service: signing out while a download is running does not bring the calendar back', async () => {
+  const g = fakeGoogle({ calendars: CALENDARS, events: EVENTS });
+  const gate = gatedFetch(g.fetchImpl);
+  const t = service({ fetchImpl: gate.fetchImpl, settings: { clientId: CLIENT_ID } });
+  t.store.set('clientSecret', 'sec');
+  t.store.set('refreshToken', 'rt');
+  const running = t.s.sync();
+  const out = t.s.signOut(); // forgets the sign-in at once, then tells Google
+  gate.release();
+  await Promise.all([running, out]);
+  const st = t.s.publicState();
+  assert.equal(st.connected, false);
+  assert.equal(st.account, '', 'the account is not filled in again');
+  assert.deepEqual(st.events, []);
+  assert.deepEqual(st.calendars, []);
+  assert.equal(st.lastSync, 0);
+});
+
+test('service: ticking a calendar while a download is running downloads again with the new choice', async () => {
+  const g = fakeGoogle({ calendars: CALENDARS, events: EVENTS });
+  const gate = gatedFetch(g.fetchImpl);
+  const t = service({ fetchImpl: gate.fetchImpl, settings: { clientId: CLIENT_ID } });
+  t.store.set('clientSecret', 'sec');
+  t.store.set('refreshToken', 'rt');
+  const running = t.s.sync();
+  t.s.updateSettings({ choices: { holidays: true, family: false } });
+  const changed = t.s.settingsChanged({ choices: {} });
+  gate.release();
+  await running;
+  await changed;
+  assert.deepEqual(t.s.publicState().events.map((e) => e.title), ['Ended', 'Team sync', 'Dinner', 'Holiday']);
+});
