@@ -1,7 +1,7 @@
 {
   "name": "driftwall",
   "productName": "Driftwall",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Driftwall - personalize Windows with static and live wallpapers, custom cursors and optional AI-generated designs.",
   "main": "src/main/main.js",
   "author": "William (William20100221)",
